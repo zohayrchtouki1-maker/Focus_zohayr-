@@ -182,8 +182,8 @@ object FirebaseAuthHelper {
         return try {
             val task = GoogleSignIn.getSignedInAccountFromIntent(data)
             val account = task.getResult(ApiException::class.java)
-            val idToken = account?.idToken
-            if (idToken.isNullOrBlank()) {
+            val idToken: String = account?.idToken?.trim().orEmpty()
+            if (idToken.isEmpty()) {
                 GoogleSignInOutcome.Failure(
                     messageAr = "تعذّر الحصول على رمز المصادقة من Google.",
                     messageEn = "Failed to obtain Google authentication token."
