@@ -1,0 +1,15 @@
+{
+  "firestore": {
+    "database": "(default)",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Focus Tomato",
+        "supportEmail": "zohayrchtouki1@gmail.com"
+      }
+    }
+  }
+}

@@ -484,7 +484,11 @@ fun FocusTodoAppRoot(
                         onCreateShareableBackupFile = { viewModel.createShareableBackupFile() },
                         onParseBackupPreview = { viewModel.parseBackupPreview(it) },
                         onImportBackupState = { parsed, mode -> viewModel.importBackupState(parsed, mode) },
-                        onResetDemoData = { viewModel.resetDemoData() }
+                        onResetDemoData = { viewModel.resetDemoData() },
+                        onStartGoogleSignIn = { act, onFallback -> viewModel.startGoogleSignIn(act, onFallback) },
+                        onLegacyGoogleSignInResult = { data -> viewModel.handleLegacyGoogleSignInResult(data) },
+                        onSyncCloudNow = { viewModel.triggerFullCloudSync(isManual = true) },
+                        onSignOutCloud = { viewModel.signOutFromCloud() }
                     )
                 }
 

@@ -1,0 +1,738 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Focus Tomato - Android Cloud Sync)
+// ===============================================================
+//
+// Project ID: focus-zohayr (Standard Edition / FIRESTORE_NATIVE)
+// Isolation Model: Strict per-user isolation under /users/{userId}
+// Write Semantics: Client uses SetOptions.merge() for initial creation,
+// partial/full updates, and offline sync reconnection; subcollection
+// documents also support owner hard-delete alongside soft-delete tombstones.
+//
+// 1. Collection: /users/{userId}
+//    Document ID: Firebase Auth UID ({userId})
+//    Fields (all optional on partial merge; strict type/size & UID checks):
+//      - uid: string (immutable, if present MUST equal userId)
+//      - email: string | null (<= 320 chars) - owner PII, strictly private
+//      - displayName: string | null (<= 256 chars)
+//      - photoUrl: string | null (<= 2048 chars)
+//      - schemaVersion: int | float | null (0..1000)
+//      - lastSyncedAtEpochMillis: int | float | null (-1..9999999999999)
+//      - updatedAtEpochMillis: int | float | null (-1..9999999999999)
+//      - createdAtEpochMillis: int | float | null (-1..9999999999999)
+//      - deviceId / lastSyncedDeviceId: string | null (<= 256 chars)
+//      - focusStats: map | null (<= 25 keys; aggregate counters & daily map)
+//
+// 2. Subcollection: /users/{userId}/tasks/{taskId}
+//    Document ID: {taskId}
+//    Fields:
+//      - id: string (if present MUST equal taskId, <= 256 chars)
+//      - title: string | null (<= 1000 chars)
+//      - projectId: string | null (<= 256 chars)
+//      - tagIds: list<string> | null (<= 200 items)
+//      - priority: string | null (<= 32 chars)
+//      - estimatedPomodoros: int | float | null (0..100000)
+//      - completedPomodoros: int | float | null (0..1000000)
+//      - customPomodoroMinutes: int | float | null (-1..10080)
+//      - elapsedFocusMinutes: int | float | null (0..100000000)
+//      - dueDateEpochDay: int | float | null (-1000000..1000000)
+//      - isSomeday: bool | null
+//      - isEvent: bool | null
+//      - reminderTime: string | null (<= 64 chars)
+//      - recurrence: string | null (<= 32 chars)
+//      - notes: string | null (<= 100000 chars)
+//      - subtasks: list<map> | null (<= 500 items)
+//      - isCompleted: bool | null
+//      - completedAtEpochMillis: int | float | null (-1..9999999999999)
+//      - createdAtEpochMillis: int | float | null (-1..9999999999999)
+//      - updatedAtEpochMillis: int | float | null (-1..9999999999999)
+//      - sortOrder: int | float | null (-100000000..100000000)
+//
+// 3. Subcollection: /users/{userId}/projects/{projectId}
+//    Document ID: {projectId}
+//    Fields:
+//      - id (== projectId), name (<= 500), colorHex (<= 32),
+//        folderId (string <= 256 | null), isArchived (bool),
+//        iconName (<= 128), sortOrder (number), isDefault (bool),
+//        createdAt (number), updatedAt (number)
+//
+// 4. Subcollection: /users/{userId}/folders/{folderId}
+//    Document ID: {folderId}
+//    Fields:
+//      - id (== folderId), name (<= 500), isExpanded (bool),
+//        sortOrder (number), createdAt (number), updatedAt (number)
+//
+// 5. Subcollection: /users/{userId}/tags/{tagId}
+//    Document ID: {tagId}
+//    Fields:
+//      - id (== tagId), name (<= 200), colorHex (<= 32), updatedAt (number)
+//
+// 6. Subcollection: /users/{userId}/focusRecords/{recordId}
+//    Document ID: {recordId}
+//    Fields:
+//      - id (== recordId), taskId (string <= 256 | null), taskTitle (<= 1000),
+//        projectId (string <= 256 | null), startedAtEpochMillis (number),
+//        durationMinutes (number), isStopwatch (bool), sessionType (<= 64),
+//        endTimeEpochMillis (number), durationSeconds (number),
+//        wasCompleted (bool), dateKey (<= 32), updatedAtEpochMillis (number)
+//
+// 7. Subcollection: /users/{userId}/plantedTrees/{treeId}
+//    Document ID: {treeId}
+//    Fields:
+//      - id (== treeId), species (<= 64), plantedAtEpochMillis (number),
+//        durationMinutes (number)
+//
+// 8. Subcollection: /users/{userId}/meta/{docId}
+//    Document ID: strictly one of ['settings', 'forest', 'timer']
+//    Fields:
+//      - Singleton metadata documents for AppSettings, ForestState, and
+//        PersistedTimerState synced via SetOptions.merge()
+//
+// 9. Subcollection: /users/{userId}/tombstones/{entityId}
+//    Document ID: {entityId}
+//    Fields:
+//      - id (== entityId), entityType (<= 64), deletedAtEpochMillis (number)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is signed in via Firebase Auth
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Strict owner-only isolation check scoped to /users/{userId}
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Prevent cross-user UID spoofing on create
+    function uidUnchanged(userId) {
+      return !('uid' in request.resource.data) ||
+             (request.resource.data.uid is string && request.resource.data.uid == userId);
+    }
+
+    // Prevent UID tampering on update
+    function uidNotModified(userId) {
+      return (!('uid' in request.resource.data) ||
+              (request.resource.data.uid is string && request.resource.data.uid == userId)) &&
+             (!('uid' in resource.data) ||
+              !('uid' in request.resource.data) ||
+              request.resource.data.uid == resource.data.uid);
+    }
+
+    // Block privilege-escalation fields in client payloads
+    function hasNoPrivilegeFields(data) {
+      return !data.keys().hasAny(['role', 'roles', 'isAdmin', 'admin', 'permissions']);
+    }
+
+    // Enforce bounded key count and forbid privilege keys
+    function isBoundedPayload(data, maxKeys) {
+      return data is map &&
+             data.keys().size() <= maxKeys &&
+             hasNoPrivilegeFields(data);
+    }
+
+    // Enforce strict allowed field set while supporting partial SetOptions.merge() writes
+    function hasOnlyAllowedFields(data, allowedFields) {
+      return data is map &&
+             data.keys().hasOnly(allowedFields) &&
+             hasNoPrivilegeFields(data);
+    }
+
+    // CEL strict numeric check (int or float)
+    function isNumberVal(val) {
+      return val is int || val is float;
+    }
+
+    // Optional / nullable string with maximum length bound
+    function isOptNullableString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Optional / nullable boolean
+    function isOptNullableBool(data, field) {
+      return !(field in data) ||
+             data[field] == null ||
+             data[field] is bool;
+    }
+
+    // Optional / nullable bounded number
+    function isOptNullableNumberRange(data, field, minVal, maxVal) {
+      return !(field in data) ||
+             data[field] == null ||
+             (isNumberVal(data[field]) && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    // Optional / nullable epoch milliseconds (-1 sentinel up to year ~2286)
+    function isOptNullableEpoch(data, field) {
+      return isOptNullableNumberRange(data, field, -1, 9999999999999);
+    }
+
+    // Optional matching document ID (if present and non-null, must match path docId)
+    function isOptMatchingDocId(data, docId) {
+      return !('id' in data) ||
+             data.id == null ||
+             (data.id is string &&
+              data.id.size() >= 1 &&
+              data.id.size() <= 256 &&
+              data.id == docId);
+    }
+
+    // Optional / nullable list of strings with size bound
+    function isOptStringList(data, field, maxItems, maxItemLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list &&
+              data[field].size() <= maxItems &&
+              (data[field].size() == 0 ||
+               (data[field][0] is string && data[field][0].size() <= maxItemLen)));
+    }
+
+    // Optional / nullable list of maps with size bound
+    function isOptMapList(data, field, maxItems, maxMapKeys) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is list &&
+              data[field].size() <= maxItems &&
+              (data[field].size() == 0 ||
+               (data[field][0] is map && data[field][0].keys().size() <= maxMapKeys)));
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidFocusStatsMap(stats) {
+      return hasOnlyAllowedFields(stats, [
+               'totalFocusMinutes',
+               'totalFocusSeconds',
+               'totalPomodoroSessions',
+               'totalCompletedTasks',
+               'totalActiveTasks',
+               'totalSubtasks',
+               'completedSubtasks',
+               'dailyMinutesByDateKey',
+               'updatedAtEpochMillis',
+               'schemaVersion'
+             ]) &&
+             stats.keys().size() <= 15 &&
+             isOptNullableNumberRange(stats, 'totalFocusMinutes', 0, 100000000) &&
+             isOptNullableNumberRange(stats, 'totalFocusSeconds', 0, 6000000000) &&
+             isOptNullableNumberRange(stats, 'totalPomodoroSessions', 0, 100000000) &&
+             isOptNullableNumberRange(stats, 'totalCompletedTasks', 0, 100000000) &&
+             isOptNullableNumberRange(stats, 'totalActiveTasks', 0, 100000000) &&
+             isOptNullableNumberRange(stats, 'totalSubtasks', 0, 100000000) &&
+             isOptNullableNumberRange(stats, 'completedSubtasks', 0, 100000000) &&
+             isOptNullableEpoch(stats, 'updatedAtEpochMillis') &&
+             (!('dailyMinutesByDateKey' in stats) ||
+              stats.dailyMinutesByDateKey == null ||
+              (stats.dailyMinutesByDateKey is map &&
+               stats.dailyMinutesByDateKey.keys().size() <= 5000));
+    }
+
+    // 1. /users/{userId} validator
+    function isValidUserProfile(userId, data) {
+      return hasOnlyAllowedFields(data, [
+               'uid',
+               'email',
+               'displayName',
+               'photoUrl',
+               'schemaVersion',
+               'lastSyncedAtEpochMillis',
+               'updatedAtEpochMillis',
+               'createdAtEpochMillis',
+               'deviceId',
+               'lastSyncedDeviceId',
+               'focusStats'
+             ]) &&
+             isBoundedPayload(data, 15) &&
+             (!('uid' in data) || (data.uid is string && data.uid == userId)) &&
+             isOptNullableString(data, 'email', 320) &&
+             isOptNullableString(data, 'displayName', 256) &&
+             isOptNullableString(data, 'photoUrl', 2048) &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000) &&
+             isOptNullableEpoch(data, 'lastSyncedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableString(data, 'deviceId', 256) &&
+             isOptNullableString(data, 'lastSyncedDeviceId', 256) &&
+             (!('focusStats' in data) ||
+              data.focusStats == null ||
+              isValidFocusStatsMap(data.focusStats));
+    }
+
+    // 2. /users/{userId}/tasks/{taskId} validator
+    function isValidTask(taskId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'title',
+               'projectId',
+               'tagIds',
+               'priority',
+               'estimatedPomodoros',
+               'completedPomodoros',
+               'customPomodoroMinutes',
+               'elapsedFocusMinutes',
+               'dueDateEpochDay',
+               'isSomeday',
+               'isEvent',
+               'reminderTime',
+               'recurrence',
+               'notes',
+               'subtasks',
+               'isCompleted',
+               'completedAtEpochMillis',
+               'createdAtEpochMillis',
+               'updatedAtEpochMillis',
+               'sortOrder',
+               'createdAt',
+               'updatedAt',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 26) &&
+             isOptMatchingDocId(data, taskId) &&
+             isOptNullableString(data, 'title', 1000) &&
+             isOptNullableString(data, 'projectId', 256) &&
+             isOptStringList(data, 'tagIds', 200, 256) &&
+             isOptNullableString(data, 'priority', 32) &&
+             isOptNullableNumberRange(data, 'estimatedPomodoros', 0, 100000) &&
+             isOptNullableNumberRange(data, 'completedPomodoros', 0, 1000000) &&
+             isOptNullableNumberRange(data, 'customPomodoroMinutes', -1, 10080) &&
+             isOptNullableNumberRange(data, 'elapsedFocusMinutes', 0, 100000000) &&
+             isOptNullableNumberRange(data, 'dueDateEpochDay', -1000000, 1000000) &&
+             isOptNullableBool(data, 'isSomeday') &&
+             isOptNullableBool(data, 'isEvent') &&
+             isOptNullableString(data, 'reminderTime', 64) &&
+             isOptNullableString(data, 'recurrence', 32) &&
+             isOptNullableString(data, 'notes', 100000) &&
+             isOptMapList(data, 'subtasks', 500, 15) &&
+             isOptNullableBool(data, 'isCompleted') &&
+             isOptNullableEpoch(data, 'completedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'sortOrder', -100000000, 100000000) &&
+             isOptNullableEpoch(data, 'createdAt') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 3. /users/{userId}/projects/{projectId} validator
+    function isValidProject(projectId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'name',
+               'colorHex',
+               'folderId',
+               'isArchived',
+               'iconName',
+               'sortOrder',
+               'isDefault',
+               'createdAt',
+               'updatedAt',
+               'createdAtEpochMillis',
+               'updatedAtEpochMillis',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 15) &&
+             isOptMatchingDocId(data, projectId) &&
+             isOptNullableString(data, 'name', 500) &&
+             isOptNullableString(data, 'colorHex', 32) &&
+             isOptNullableString(data, 'folderId', 256) &&
+             isOptNullableBool(data, 'isArchived') &&
+             isOptNullableString(data, 'iconName', 128) &&
+             isOptNullableNumberRange(data, 'sortOrder', -100000000, 100000000) &&
+             isOptNullableBool(data, 'isDefault') &&
+             isOptNullableEpoch(data, 'createdAt') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 4. /users/{userId}/folders/{folderId} validator
+    function isValidFolder(folderId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'name',
+               'isExpanded',
+               'sortOrder',
+               'createdAt',
+               'updatedAt',
+               'createdAtEpochMillis',
+               'updatedAtEpochMillis',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 12) &&
+             isOptMatchingDocId(data, folderId) &&
+             isOptNullableString(data, 'name', 500) &&
+             isOptNullableBool(data, 'isExpanded') &&
+             isOptNullableNumberRange(data, 'sortOrder', -100000000, 100000000) &&
+             isOptNullableEpoch(data, 'createdAt') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 5. /users/{userId}/tags/{tagId} validator
+    function isValidTag(tagId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'name',
+               'colorHex',
+               'updatedAt',
+               'createdAt',
+               'updatedAtEpochMillis',
+               'createdAtEpochMillis',
+               'sortOrder',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 12) &&
+             isOptMatchingDocId(data, tagId) &&
+             isOptNullableString(data, 'name', 200) &&
+             isOptNullableString(data, 'colorHex', 32) &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableEpoch(data, 'createdAt') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'sortOrder', -100000000, 100000000) &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 6. /users/{userId}/focusRecords/{recordId} validator
+    function isValidFocusRecord(recordId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'taskId',
+               'taskTitle',
+               'projectId',
+               'startedAtEpochMillis',
+               'durationMinutes',
+               'isStopwatch',
+               'sessionType',
+               'endTimeEpochMillis',
+               'durationSeconds',
+               'wasCompleted',
+               'dateKey',
+               'updatedAtEpochMillis',
+               'createdAtEpochMillis',
+               'updatedAt',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 18) &&
+             isOptMatchingDocId(data, recordId) &&
+             isOptNullableString(data, 'taskId', 256) &&
+             isOptNullableString(data, 'taskTitle', 1000) &&
+             isOptNullableString(data, 'projectId', 256) &&
+             isOptNullableEpoch(data, 'startedAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'durationMinutes', 0, 1000000) &&
+             isOptNullableBool(data, 'isStopwatch') &&
+             isOptNullableString(data, 'sessionType', 64) &&
+             isOptNullableEpoch(data, 'endTimeEpochMillis') &&
+             isOptNullableNumberRange(data, 'durationSeconds', 0, 60000000) &&
+             isOptNullableBool(data, 'wasCompleted') &&
+             isOptNullableString(data, 'dateKey', 32) &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 7. /users/{userId}/plantedTrees/{treeId} validator
+    function isValidPlantedTree(treeId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'species',
+               'plantedAtEpochMillis',
+               'durationMinutes',
+               'updatedAtEpochMillis',
+               'createdAtEpochMillis',
+               'updatedAt',
+               'createdAt',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 12) &&
+             isOptMatchingDocId(data, treeId) &&
+             isOptNullableString(data, 'species', 64) &&
+             isOptNullableEpoch(data, 'plantedAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'durationMinutes', 0, 1000000) &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableEpoch(data, 'createdAt') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 8a. /users/{userId}/meta/settings validator
+    function isValidSettingsMeta(data) {
+      return hasOnlyAllowedFields(data, [
+               'pomodoroMinutes',
+               'shortBreakMinutes',
+               'longBreakMinutes',
+               'longBreakInterval',
+               'autoStartBreaks',
+               'autoStartNextPomodoro',
+               'disableBreaks',
+               'alarmEnabled',
+               'enableTaskReminders',
+               'persistentTimerNotification',
+               'alarmSoundAndVibration',
+               'lockedInRecentsConfirmed',
+               'hasPromptedPermissionsOnLaunch',
+               'darkTheme',
+               'accentColorHex',
+               'language',
+               'whiteNoise',
+               'whiteNoiseVolume',
+               'strictBlockerEnabled',
+               'whitelistedPackages',
+               'blockedPackages',
+               'geminiModelId',
+               'geminiApiKey',
+               'settingsUpdatedAt',
+               'updatedAtEpochMillis',
+               'updatedAt',
+               'schemaVersion',
+               'allPreferences'
+             ]) &&
+             isBoundedPayload(data, 35) &&
+             isOptNullableNumberRange(data, 'pomodoroMinutes', 0, 1440) &&
+             isOptNullableNumberRange(data, 'shortBreakMinutes', 0, 1440) &&
+             isOptNullableNumberRange(data, 'longBreakMinutes', 0, 1440) &&
+             isOptNullableNumberRange(data, 'longBreakInterval', 0, 1000) &&
+             isOptNullableBool(data, 'autoStartBreaks') &&
+             isOptNullableBool(data, 'autoStartNextPomodoro') &&
+             isOptNullableBool(data, 'disableBreaks') &&
+             isOptNullableBool(data, 'alarmEnabled') &&
+             isOptNullableBool(data, 'enableTaskReminders') &&
+             isOptNullableBool(data, 'persistentTimerNotification') &&
+             isOptNullableBool(data, 'alarmSoundAndVibration') &&
+             isOptNullableBool(data, 'lockedInRecentsConfirmed') &&
+             isOptNullableBool(data, 'hasPromptedPermissionsOnLaunch') &&
+             isOptNullableBool(data, 'darkTheme') &&
+             isOptNullableString(data, 'accentColorHex', 32) &&
+             isOptNullableString(data, 'language', 32) &&
+             isOptNullableString(data, 'whiteNoise', 32) &&
+             isOptNullableNumberRange(data, 'whiteNoiseVolume', 0, 100) &&
+             isOptNullableBool(data, 'strictBlockerEnabled') &&
+             isOptStringList(data, 'whitelistedPackages', 2000, 256) &&
+             isOptStringList(data, 'blockedPackages', 2000, 256) &&
+             isOptNullableString(data, 'geminiModelId', 128) &&
+             isOptNullableString(data, 'geminiApiKey', 512) &&
+             isOptNullableEpoch(data, 'settingsUpdatedAt') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000) &&
+             (!('allPreferences' in data) ||
+              data.allPreferences == null ||
+              (data.allPreferences is map && data.allPreferences.keys().size() <= 50));
+    }
+
+    // 8b. /users/{userId}/meta/forest validator
+    function isValidForestMeta(data) {
+      return hasOnlyAllowedFields(data, [
+               'sunlightPoints',
+               'currentGrowthMinutes',
+               'activeSpecies',
+               'unlockedSpecies',
+               'plantedHistory',
+               'currentDailyStreak',
+               'bestDailyStreak',
+               'updatedAtEpochMillis',
+               'updatedAt',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 15) &&
+             isOptNullableNumberRange(data, 'sunlightPoints', 0, 1000000000) &&
+             isOptNullableNumberRange(data, 'currentGrowthMinutes', 0, 100000000) &&
+             isOptNullableString(data, 'activeSpecies', 64) &&
+             isOptStringList(data, 'unlockedSpecies', 50, 64) &&
+             isOptMapList(data, 'plantedHistory', 2000, 12) &&
+             isOptNullableNumberRange(data, 'currentDailyStreak', 0, 100000) &&
+             isOptNullableNumberRange(data, 'bestDailyStreak', 0, 100000) &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 8c. /users/{userId}/meta/timer validator
+    function isValidTimerMeta(data) {
+      return hasOnlyAllowedFields(data, [
+               'activeTaskId',
+               'phase',
+               'countMode',
+               'isRunning',
+               'hasStarted',
+               'strictMode',
+               'totalPhaseSeconds',
+               'remainingSeconds',
+               'stopwatchSeconds',
+               'timerEndTimeEpochMillis',
+               'stopwatchStartTimeEpochMillis',
+               'cycleCount',
+               'updatedAtEpochMillis',
+               'updatedAt',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 20) &&
+             isOptNullableString(data, 'activeTaskId', 256) &&
+             isOptNullableString(data, 'phase', 32) &&
+             isOptNullableString(data, 'countMode', 32) &&
+             isOptNullableBool(data, 'isRunning') &&
+             isOptNullableBool(data, 'hasStarted') &&
+             isOptNullableBool(data, 'strictMode') &&
+             isOptNullableNumberRange(data, 'totalPhaseSeconds', 0, 864000) &&
+             isOptNullableNumberRange(data, 'remainingSeconds', -864000, 864000) &&
+             isOptNullableNumberRange(data, 'stopwatchSeconds', 0, 8640000) &&
+             isOptNullableEpoch(data, 'timerEndTimeEpochMillis') &&
+             isOptNullableEpoch(data, 'stopwatchStartTimeEpochMillis') &&
+             isOptNullableNumberRange(data, 'cycleCount', 0, 1000000) &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAt') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // 8. /users/{userId}/meta/{docId} dispatcher
+    function isValidMetaDoc(docId, data) {
+      return (docId == 'settings' && isValidSettingsMeta(data)) ||
+             (docId == 'forest' && isValidForestMeta(data)) ||
+             (docId == 'timer' && isValidTimerMeta(data));
+    }
+
+    // 9. /users/{userId}/tombstones/{entityId} validator
+    function isValidTombstone(entityId, data) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'entityType',
+               'deletedAtEpochMillis',
+               'updatedAtEpochMillis',
+               'createdAtEpochMillis',
+               'schemaVersion'
+             ]) &&
+             isBoundedPayload(data, 10) &&
+             isOptMatchingDocId(data, entityId) &&
+             isOptNullableString(data, 'entityType', 64) &&
+             isOptNullableEpoch(data, 'deletedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'updatedAtEpochMillis') &&
+             isOptNullableEpoch(data, 'createdAtEpochMillis') &&
+             isOptNullableNumberRange(data, 'schemaVersion', 0, 1000);
+    }
+
+    // ===============================================================
+    // Security Rules per Collection Path
+    // ===============================================================
+
+    // 1. User Root Profile & Sync Metadata Document
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) &&
+                       uidUnchanged(userId) &&
+                       isValidUserProfile(userId, request.resource.data);
+      allow update: if isOwner(userId) &&
+                       uidNotModified(userId) &&
+                       isValidUserProfile(userId, request.resource.data);
+      allow delete: if isOwner(userId);
+
+      // 2. Tasks Subcollection
+      match /tasks/{taskId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidTask(taskId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidTask(taskId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 3. Projects Subcollection
+      match /projects/{projectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidProject(projectId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidProject(projectId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 4. Folders Subcollection
+      match /folders/{folderId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidFolder(folderId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidFolder(folderId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 5. Tags Subcollection
+      match /tags/{tagId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidTag(tagId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidTag(tagId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 6. Focus Records Subcollection
+      match /focusRecords/{recordId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidFocusRecord(recordId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidFocusRecord(recordId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 7. Planted Trees Subcollection
+      match /plantedTrees/{treeId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidPlantedTree(treeId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidPlantedTree(treeId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+
+      // 8. Singleton Metadata Documents ('settings', 'forest', 'timer')
+      // Note: allow read uses isOwner(userId) without restricting docId so
+      // collection("meta").get() list queries succeed cleanly, while writes
+      // strictly lock docId to ['settings', 'forest', 'timer'].
+      match /meta/{docId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         docId in ['settings', 'forest', 'timer'] &&
+                         isValidMetaDoc(docId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         docId in ['settings', 'forest', 'timer'] &&
+                         isValidMetaDoc(docId, request.resource.data);
+        allow delete: if isOwner(userId) &&
+                         docId in ['settings', 'forest', 'timer'];
+      }
+
+      // 9. Soft-Delete Tombstones Subcollection
+      match /tombstones/{entityId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidTombstone(entityId, request.resource.data);
+        allow update: if isOwner(userId) &&
+                         isValidTombstone(entityId, request.resource.data);
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    // Default Deny: Explicitly reject all other collections and paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

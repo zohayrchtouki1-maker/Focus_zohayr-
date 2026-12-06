@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.cloud.CloudSyncStatus
 import com.example.data.DateUtils
 import com.example.i18n.Strings
 import com.example.i18n.label
@@ -206,6 +207,27 @@ fun SidebarPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (uiState.cloudSync.isSignedIn) {
+                        val cloudUser = uiState.cloudSync.user
+                        val accountLabel = cloudUser?.displayName ?: cloudUser?.email ?: ""
+                        val cloudSub = when (uiState.cloudSync.status) {
+                            CloudSyncStatus.SYNCING -> if (isArabic) "☁️ جارٍ المزامنة السحابية..." else "☁️ Syncing with cloud..."
+                            CloudSyncStatus.OFFLINE_PENDING -> if (isArabic) "☁️ محفوظ محلياً (بانتظار الشبكة)" else "☁️ Saved locally (offline)"
+                            CloudSyncStatus.ERROR -> if (isArabic) "☁️ تعذرت المزامنة مؤقتاً" else "☁️ Sync paused"
+                            else -> if (isArabic) {
+                                if (accountLabel.isNotBlank()) "☁️ متزامن: $accountLabel" else "☁️ المزامنة السحابية مفعلة"
+                            } else {
+                                if (accountLabel.isNotBlank()) "☁️ Synced: $accountLabel" else "☁️ Cloud sync active"
+                            }
+                        }
+                        Text(
+                            text = cloudSub,
+                            fontSize = 11.sp,
+                            color = secondaryTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 

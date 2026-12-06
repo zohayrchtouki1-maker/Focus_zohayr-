@@ -1,6 +1,8 @@
 package com.example.viewmodel
 
+import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.TomatoAiService
@@ -11,6 +13,12 @@ import com.example.ai.TomatoToolExecutor
 import com.example.audio.SoundSynthesizer
 import com.example.blocker.StrictAppBlockerManager
 import com.example.blocker.StrictBlockerPermissionStatus
+import com.example.cloud.CloudSyncStatus
+import com.example.cloud.CloudSyncUiState
+import com.example.cloud.CloudUserProfile
+import com.example.cloud.FirebaseAuthHelper
+import com.example.cloud.FirebaseCloudSyncManager
+import com.example.cloud.GoogleSignInOutcome
 import com.example.data.BackupImportMode
 import com.example.data.DateUtils
 import com.example.data.FocusRepository
@@ -112,12 +120,14 @@ data class MainUiState(
     val lastAutoBackupTimeMillis: Long = 0L,
     val unreadBadges: UnreadBadgesState = UnreadBadgesState(),
     val showAllFilesAccessPrompt: Boolean = false,
-    val pendingAutoRestorePrompt: PendingBackupRestorePrompt? = null
+    val pendingAutoRestorePrompt: PendingBackupRestorePrompt? = null,
+    val cloudSync: CloudSyncUiState = CloudSyncUiState()
 )
 
 class FocusTodoViewModel(application: Application) : AndroidViewModel(application), TomatoToolExecutor {
     private val appContext = application.applicationContext
     private val repository = FocusRepository(appContext)
+    private val cloudSyncManager = FirebaseCloudSyncManager(appContext)
     private val soundSynthesizer = SoundSynthesizer()
     private val saveMutex = Mutex()
     private val commitGeneration = AtomicLong(0L)
@@ -126,6 +136,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var timerJob: Job? = null
+    private var cloudPushJob: Job? = null
     private var hasDismissedAllFilesPromptThisSession: Boolean = false
 
     init {
@@ -195,6 +206,9 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             } else if (restoredTimer.hasStarted) {
                 updateOngoingNotificationTick()
             }
+
+            // Initialize optional Hybrid Cloud Sync if user is already signed in (Guest Mode untouched if null)
+            initializeExistingCloudSessionIfSignedIn()
         }
 
         // Listen for status-bar notification action button broadcasts
@@ -301,6 +315,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     absorbMergedBackupStateIfExpanded(mergedFromDisk, updatedBackupTs)
                 }
             }
+            scheduleBackgroundCloudPush()
         }
     }
 
@@ -403,6 +418,9 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     absorbMergedBackupStateIfExpanded(saveRes.getOrNull(), updatedBackupTs)
                 }
             }
+            if (!_uiState.value.timer.isRunning) {
+                scheduleBackgroundCloudPush()
+            }
         }
     }
 
@@ -452,6 +470,15 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         refreshSystemPermissions()
         reconcileRunningTimerWithTimestamp()
         checkAndRecordOverdueTasks(_uiState.value.data.tasks)
+
+        // Resume pending cloud sync automatically when connectivity returns
+        val activeUser = _uiState.value.cloudSync.user
+        if (activeUser != null &&
+            _uiState.value.cloudSync.status == CloudSyncStatus.OFFLINE_PENDING &&
+            cloudSyncManager.isNetworkOnline()
+        ) {
+            triggerFullCloudSync(isManual = false)
+        }
 
         // When returning from All Files Access settings on a fresh empty install, immediately check for existing backup
         if (_uiState.value.isLoaded &&
@@ -1712,6 +1739,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             syncStrictBlockerTimerState()
             FocusNotificationManager.syncAllTaskReminders(appContext, restored.tasks, restored.settings)
             syncWhiteNoise()
+            scheduleBackgroundCloudPush()
         }
     }
 
@@ -2194,9 +2222,314 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         )
     }
 
+    // --- Optional Hybrid Cloud Sync & Google Authentication ---
+
+    private fun initializeExistingCloudSessionIfSignedIn() {
+        val existingUser = FirebaseAuthHelper.getCurrentUserProfile(appContext) ?: return
+        _uiState.update { state ->
+            state.copy(
+                cloudSync = state.cloudSync.copy(
+                    user = existingUser,
+                    status = if (cloudSyncManager.isNetworkOnline()) {
+                        CloudSyncStatus.SYNCING
+                    } else {
+                        CloudSyncStatus.OFFLINE_PENDING
+                    },
+                    statusMessage = null
+                )
+            )
+        }
+        cloudSyncManager.attachRemoteChangeListener(existingUser.uid) {
+            triggerFullCloudSync(isManual = false)
+        }
+        triggerFullCloudSync(isManual = false)
+    }
+
+    fun startGoogleSignIn(
+        activity: Activity,
+        onFallbackIntentRequired: (Intent) -> Unit
+    ) {
+        if (_uiState.value.cloudSync.isAuthInProgress) return
+        _uiState.update {
+            it.copy(
+                cloudSync = it.cloudSync.copy(
+                    isAuthInProgress = true,
+                    statusMessage = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            when (val outcome = FirebaseAuthHelper.signInWithCredentialManagerOrFallback(activity)) {
+                is GoogleSignInOutcome.Success -> onCloudUserAuthenticated(outcome.profile)
+                is GoogleSignInOutcome.FallbackIntentRequired -> {
+                    onFallbackIntentRequired(outcome.signInIntent)
+                }
+                is GoogleSignInOutcome.Cancelled -> {
+                    _uiState.update {
+                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false))
+                    }
+                }
+                is GoogleSignInOutcome.Failure -> {
+                    val isAr = _uiState.value.data.settings.language == AppLanguage.AR
+                    _uiState.update {
+                        it.copy(
+                            cloudSync = it.cloudSync.copy(
+                                isAuthInProgress = false,
+                                status = if (it.cloudSync.user != null) CloudSyncStatus.ERROR else CloudSyncStatus.SIGNED_OUT,
+                                statusMessage = if (isAr) outcome.messageAr else outcome.messageEn
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun handleLegacyGoogleSignInResult(data: Intent?) {
+        viewModelScope.launch {
+            when (val outcome = FirebaseAuthHelper.handleLegacyGoogleSignInResult(appContext, data)) {
+                is GoogleSignInOutcome.Success -> onCloudUserAuthenticated(outcome.profile)
+                is GoogleSignInOutcome.Cancelled -> {
+                    _uiState.update {
+                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false))
+                    }
+                }
+                is GoogleSignInOutcome.FallbackIntentRequired -> {
+                    _uiState.update {
+                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false))
+                    }
+                }
+                is GoogleSignInOutcome.Failure -> {
+                    val isAr = _uiState.value.data.settings.language == AppLanguage.AR
+                    _uiState.update {
+                        it.copy(
+                            cloudSync = it.cloudSync.copy(
+                                isAuthInProgress = false,
+                                status = CloudSyncStatus.ERROR,
+                                statusMessage = if (isAr) outcome.messageAr else outcome.messageEn
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onCloudUserAuthenticated(profile: CloudUserProfile) {
+        _uiState.update {
+            it.copy(
+                cloudSync = CloudSyncUiState(
+                    user = profile,
+                    status = CloudSyncStatus.SYNCING,
+                    lastSyncedAtMillis = it.cloudSync.lastSyncedAtMillis,
+                    statusMessage = null,
+                    isAuthInProgress = false
+                )
+            )
+        }
+        cloudSyncManager.attachRemoteChangeListener(profile.uid) {
+            triggerFullCloudSync(isManual = false)
+        }
+        triggerFullCloudSync(isManual = true)
+    }
+
+    fun triggerFullCloudSync(isManual: Boolean = true) {
+        val profile = _uiState.value.cloudSync.user
+            ?: FirebaseAuthHelper.getCurrentUserProfile(appContext)
+            ?: return
+
+        if (!cloudSyncManager.isNetworkOnline()) {
+            val isAr = _uiState.value.data.settings.language == AppLanguage.AR
+            _uiState.update {
+                it.copy(
+                    cloudSync = it.cloudSync.copy(
+                        user = profile,
+                        status = CloudSyncStatus.OFFLINE_PENDING,
+                        statusMessage = if (isManual) {
+                            if (isAr) "محفوظ محلياً — ستتم المزامنة السحابية تلقائياً عند توفر الإنترنت"
+                            else "Saved locally — cloud sync will resume when online"
+                        } else it.cloudSync.statusMessage
+                    )
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                cloudSync = it.cloudSync.copy(
+                    user = profile,
+                    status = CloudSyncStatus.SYNCING,
+                    statusMessage = if (isManual) null else it.cloudSync.statusMessage
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val snapshotLocal = _uiState.value.data
+            val localDeleted = repository.getLocalDeletedIds()
+            val syncRes = cloudSyncManager.performFullBidirectionalSync(
+                profile = profile,
+                localState = snapshotLocal,
+                localDeletedIds = localDeleted
+            )
+
+            syncRes.fold(
+                onSuccess = { mergeResult ->
+                    if (mergeResult.effectiveDeletedIds.isNotEmpty()) {
+                        repository.recordDeletedIds(mergeResult.effectiveDeletedIds)
+                    }
+                    // If local was fresh-empty and cloud restored non-empty data, unpause auto-backup cleanly
+                    if (!repository.isAppStateEffectivelyEmpty(mergeResult.mergedState)) {
+                        repository.setAutoBackupPaused(false)
+                    }
+
+                    saveMutex.withLock {
+                        val latestLive = _uiState.value.data
+                        val reconciled = repository.mergeBackupStates(
+                            current = latestLive,
+                            imported = mergeResult.mergedState,
+                            localDeletedIds = repository.getLocalDeletedIds()
+                        )
+                        val savedRes = repository.saveState(reconciled)
+                        val persisted = savedRes.getOrDefault(reconciled)
+                        val updatedBackupTs = repository.getLastAutoBackupTimeMillis()
+                        val resolvedApiKey = persisted.settings.geminiApiKey.ifBlank {
+                            TomatoAiService.getSavedApiKey(appContext)
+                        }
+                        val resolvedModel = TomatoGeminiModel.fromModelId(persisted.settings.geminiModelId)
+                        val now = System.currentTimeMillis()
+                        val isAr = persisted.settings.language == AppLanguage.AR
+
+                        _uiState.update { state ->
+                            val updatedTimer = if (!state.timer.hasStarted && state.timer.phase == TimerPhase.FOCUS &&
+                                state.data.settings.pomodoroMinutes != persisted.settings.pomodoroMinutes
+                            ) {
+                                val secs = getFocusDurationSeconds(state.timer.activeTaskId, persisted.settings)
+                                state.timer.copy(totalPhaseSeconds = secs, remainingSeconds = secs)
+                            } else {
+                                state.timer
+                            }
+                            state.copy(
+                                data = persisted,
+                                timer = updatedTimer,
+                                tomatoAiApiKey = resolvedApiKey,
+                                tomatoAiSelectedModel = resolvedModel,
+                                lastAutoBackupTimeMillis = updatedBackupTs,
+                                pendingAutoRestorePrompt = if (!repository.isAppStateEffectivelyEmpty(persisted)) {
+                                    null
+                                } else {
+                                    state.pendingAutoRestorePrompt
+                                },
+                                cloudSync = state.cloudSync.copy(
+                                    user = profile,
+                                    status = CloudSyncStatus.SYNCED,
+                                    lastSyncedAtMillis = now,
+                                    statusMessage = if (isManual) {
+                                        if (isAr) "تمت المزامنة والدمج الذكي مع السحابة بنجاح"
+                                        else "Cloud smart merge & sync completed"
+                                    } else null
+                                )
+                            )
+                        }
+                        StrictAppBlockerManager.setStrictBlockerEnabled(appContext, persisted.settings.strictBlockerEnabled)
+                        StrictAppBlockerManager.setWhitelistedPackages(appContext, persisted.settings.whitelistedPackages.toSet())
+                        syncStrictBlockerTimerState()
+                        FocusNotificationManager.syncAllTaskReminders(appContext, persisted.tasks, persisted.settings)
+                    }
+                },
+                onFailure = { err ->
+                    val isAr = _uiState.value.data.settings.language == AppLanguage.AR
+                    val online = cloudSyncManager.isNetworkOnline()
+                    _uiState.update { state ->
+                        state.copy(
+                            cloudSync = state.cloudSync.copy(
+                                user = profile,
+                                status = if (online) CloudSyncStatus.ERROR else CloudSyncStatus.OFFLINE_PENDING,
+                                statusMessage = if (!online) {
+                                    if (isAr) "لا يوجد اتصال — بياناتك محفوظة محلياً وستتم المزامنة تلقائياً"
+                                    else "Offline — saved locally and queued for sync"
+                                } else {
+                                    err.localizedMessage ?: if (isAr) "تعذّرت المزامنة السحابية مؤقتاً" else "Cloud sync failed temporarily"
+                                }
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    private fun scheduleBackgroundCloudPush() {
+        val profile = _uiState.value.cloudSync.user ?: return
+        cloudPushJob?.cancel()
+        cloudPushJob = viewModelScope.launch {
+            delay(650L)
+            val activeProfile = _uiState.value.cloudSync.user ?: return@launch
+            if (activeProfile.uid != profile.uid) return@launch
+
+            val onlineBefore = cloudSyncManager.isNetworkOnline()
+            if (onlineBefore) {
+                _uiState.update {
+                    it.copy(cloudSync = it.cloudSync.copy(status = CloudSyncStatus.SYNCING))
+                }
+            }
+
+            val snapshot = _uiState.value.data
+            val deleted = repository.getLocalDeletedIds()
+            val pushRes = cloudSyncManager.pushStateSnapshotIncremental(
+                profile = activeProfile,
+                state = snapshot,
+                localDeletedIds = deleted
+            )
+
+            pushRes.fold(
+                onSuccess = {
+                    val now = System.currentTimeMillis()
+                    val stillOnline = cloudSyncManager.isNetworkOnline()
+                    _uiState.update { state ->
+                        state.copy(
+                            cloudSync = state.cloudSync.copy(
+                                status = if (stillOnline) CloudSyncStatus.SYNCED else CloudSyncStatus.OFFLINE_PENDING,
+                                lastSyncedAtMillis = if (stillOnline) now else state.cloudSync.lastSyncedAtMillis,
+                                statusMessage = null
+                            )
+                        )
+                    }
+                },
+                onFailure = {
+                    _uiState.update { state ->
+                        state.copy(
+                            cloudSync = state.cloudSync.copy(
+                                status = if (cloudSyncManager.isNetworkOnline()) {
+                                    CloudSyncStatus.ERROR
+                                } else {
+                                    CloudSyncStatus.OFFLINE_PENDING
+                                }
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun signOutFromCloud() {
+        cloudPushJob?.cancel()
+        cloudSyncManager.clearSessionCache()
+        viewModelScope.launch {
+            FirebaseAuthHelper.signOut(appContext)
+            _uiState.update {
+                it.copy(cloudSync = CloudSyncUiState(status = CloudSyncStatus.SIGNED_OUT))
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         timerJob?.cancel()
+        cloudPushJob?.cancel()
+        cloudSyncManager.clearSessionCache()
         soundSynthesizer.release()
     }
 }

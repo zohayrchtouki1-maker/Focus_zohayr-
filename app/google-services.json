@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "452070073350",
+    "project_id": "focus-zohayr",
+    "storage_bucket": "focus-zohayr.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:452070073350:android:1d7162188b590aa5664f87",
+        "android_client_info": {
+          "package_name": "com.aistudio.focustodo.arpmzq"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "452070073350-bpifegtl0e9cb2494gb0seavcm3c8gf5.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.focustodo.arpmzq",
+            "certificate_hash": "a2d4cf0866f68d225eef354070e524de9cbc38cc"
+          }
+        },
+        {
+          "client_id": "452070073350-fih6c478svgs6i9ej30s79apvekhhg79.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCrSm9HQBIByaLRLPJTDPypDn_90xUG-r0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "452070073350-53h2d4c9tq23gfn3pmjpr11chbgccm8i.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

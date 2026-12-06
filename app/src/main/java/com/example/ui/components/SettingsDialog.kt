@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -34,10 +37,17 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.MergeType
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Security
@@ -49,6 +59,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +88,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.example.cloud.CloudSyncStatus
 import com.example.data.BackupImportMode
 import com.example.data.FocusRepository
 import com.example.i18n.Strings
@@ -116,7 +128,11 @@ fun SettingsDialog(
     onCreateShareableBackupFile: () -> File,
     onParseBackupPreview: (String) -> AppBackupState?,
     onImportBackupState: (AppBackupState, BackupImportMode) -> Unit,
-    onResetDemoData: () -> Unit
+    onResetDemoData: () -> Unit,
+    onStartGoogleSignIn: (Activity, (Intent) -> Unit) -> Unit = { _, _ -> },
+    onLegacyGoogleSignInResult: (Intent?) -> Unit = {},
+    onSyncCloudNow: () -> Unit = {},
+    onSignOutCloud: () -> Unit = {}
 ) {
     BackHandler { onDismiss() }
 
@@ -255,6 +271,21 @@ fun SettingsDialog(
         FocusRepository.formatBackupTimestamp(uiState.lastAutoBackupTimeMillis, isArabic)
     }
 
+    val legacyGoogleSignInLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        onLegacyGoogleSignInResult(result.data)
+    }
+
+    val cloudSync = uiState.cloudSync
+    val formattedLastCloudSync = remember(cloudSync.lastSyncedAtMillis, isArabic) {
+        if (cloudSync.lastSyncedAtMillis <= 0L) {
+            if (isArabic) "تتم تلقائياً مع كل تعديل" else "Syncs automatically on changes"
+        } else {
+            FocusRepository.formatBackupTimestamp(cloudSync.lastSyncedAtMillis, isArabic)
+        }
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = DarkBackground
@@ -300,6 +331,241 @@ fun SettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                // Group 0: Hybrid Cloud Sync & Google Account ("المزامنة السحابية الهجينة")
+                item {
+                    GroupedSettingsCard {
+                        val statusDotColor = when (cloudSync.status) {
+                            CloudSyncStatus.SYNCED -> ForestEmerald
+                            CloudSyncStatus.SYNCING -> SunlightGold
+                            CloudSyncStatus.OFFLINE_PENDING -> SunlightGold
+                            CloudSyncStatus.ERROR -> PriorityHighColor
+                            CloudSyncStatus.SIGNED_OUT -> DarkTextSecondary
+                        }
+                        val statusIcon = when (cloudSync.status) {
+                            CloudSyncStatus.SYNCED -> Icons.Default.CloudDone
+                            CloudSyncStatus.SYNCING -> Icons.Default.CloudSync
+                            CloudSyncStatus.OFFLINE_PENDING -> Icons.Default.CloudOff
+                            CloudSyncStatus.ERROR -> Icons.Default.Warning
+                            CloudSyncStatus.SIGNED_OUT -> Icons.Default.CloudQueue
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(contentAlignment = Alignment.BottomEnd) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(DarkSurfaceVariant)
+                                        .border(1.dp, DarkOutline, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val initial = cloudSync.user?.displayName?.firstOrNull()?.uppercaseChar()
+                                        ?: cloudSync.user?.email?.firstOrNull()?.uppercaseChar()
+                                    if (cloudSync.isSignedIn && initial != null) {
+                                        Text(
+                                            text = initial.toString(),
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = CoralPrimary
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = statusIcon,
+                                            contentDescription = null,
+                                            tint = CoralPrimary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(statusDotColor)
+                                        .border(1.5.dp, DarkSurface, CircleShape)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = if (isArabic) "المزامنة السحابية الهجينة (Firebase)" else "Hybrid Cloud Sync (Firebase)",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkTextPrimary
+                                )
+                                if (cloudSync.isSignedIn) {
+                                    val userTitle = cloudSync.user?.displayName?.takeIf { it.isNotBlank() }
+                                        ?: cloudSync.user?.email.orEmpty()
+                                    if (userTitle.isNotBlank()) {
+                                        Text(
+                                            text = userTitle,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DarkTextPrimary
+                                        )
+                                    }
+                                    if (!cloudSync.user?.displayName.isNullOrBlank() && !cloudSync.user?.email.isNullOrBlank()) {
+                                        Text(
+                                            text = cloudSync.user?.email.orEmpty(),
+                                            fontSize = 11.sp,
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            color = DarkTextSecondary
+                                        )
+                                    }
+                                    val syncStatusLine = when (cloudSync.status) {
+                                        CloudSyncStatus.SYNCING -> if (isArabic) "جارٍ المزامنة والدمج الذكي..." else "Syncing & smart-merging..."
+                                        CloudSyncStatus.OFFLINE_PENDING -> if (isArabic) "محفوظ محلياً — بانتظار الاتصال بالإنترنت" else "Saved locally — waiting for internet"
+                                        CloudSyncStatus.ERROR -> if (isArabic) "تعذّرت المزامنة مؤقتاً (محفوظ محلياً)" else "Cloud sync paused (saved locally)"
+                                        else -> if (isArabic) "متزامن سحابياً • $formattedLastCloudSync" else "Cloud synced • $formattedLastCloudSync"
+                                    }
+                                    Text(
+                                        text = syncStatusLine,
+                                        fontSize = 11.sp,
+                                        color = if (cloudSync.status == CloudSyncStatus.SYNCED) ForestEmerald else DarkTextSecondary
+                                    )
+                                } else {
+                                    Text(
+                                        text = if (isArabic) {
+                                            "وضع الضيف مفعل — يعمل بدون إنترنت مع حفظ محلي كامل"
+                                        } else {
+                                            "Guest Mode active — works 100% offline with local storage"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = DarkTextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (!cloudSync.isSignedIn) {
+                                Button(
+                                    onClick = {
+                                        val act = context.findHostActivity()
+                                        if (act != null) {
+                                            onStartGoogleSignIn(act) { fallbackIntent ->
+                                                legacyGoogleSignInLauncher.launch(fallbackIntent)
+                                            }
+                                        } else {
+                                            Toast.makeText(
+                                                context,
+                                                if (isArabic) "يرجى فتح الإعدادات من الشاشة الرئيسية لتسجيل الدخول" else "Open Settings from main screen to sign in",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    enabled = !cloudSync.isAuthInProgress,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CoralPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .testTag("google_sign_in_button")
+                                ) {
+                                    if (cloudSync.isAuthInProgress) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    } else {
+                                        Icon(Icons.Default.Person, null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+                                    Text(
+                                        text = if (isArabic) {
+                                            if (cloudSync.isAuthInProgress) "جارٍ تسجيل الدخول..." else "تسجيل الدخول بحساب Google للمزامنة"
+                                        } else {
+                                            if (cloudSync.isAuthInProgress) "Signing in..." else "Sign in with Google for Cloud Sync"
+                                        },
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else {
+                                Button(
+                                    onClick = onSyncCloudNow,
+                                    enabled = cloudSync.status != CloudSyncStatus.SYNCING,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CoralPrimary,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .testTag("cloud_sync_now_button")
+                                ) {
+                                    if (cloudSync.status == CloudSyncStatus.SYNCING) {
+                                        CircularProgressIndicator(
+                                            color = Color.White,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else {
+                                        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isArabic) "مزامنة ودمج ذكي مع السحابة الآن" else "Sync & Smart Merge Now",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = onSignOutCloud,
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = DarkSurfaceVariant,
+                                        contentColor = DarkTextSecondary
+                                    ),
+                                    border = BorderStroke(1.dp, DarkOutline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(42.dp)
+                                        .testTag("cloud_sign_out_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(17.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isArabic) "تسجيل الخروج (تبقى بياناتك المحلية محفوظة)" else "Sign Out (Keep Local Data)",
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            if (!cloudSync.statusMessage.isNullOrBlank()) {
+                                Text(
+                                    text = cloudSync.statusMessage,
+                                    fontSize = 12.sp,
+                                    color = if (cloudSync.status == CloudSyncStatus.ERROR) PriorityHighColor else ForestEmerald
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Group 1: Local Backup & Restore ("النسخ الاحتياطي المحلي (JSON)")
                 item {
                     GroupedSettingsCard {
@@ -1661,4 +1927,10 @@ private fun SettingsSwitchWithSubtitleRow(
             modifier = Modifier.testTag(testTag)
         )
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
