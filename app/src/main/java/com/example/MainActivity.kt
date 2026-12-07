@@ -47,6 +47,8 @@ import com.example.blocker.StrictAppBlockerManager
 import com.example.i18n.AppStrings
 import com.example.model.AppLanguage
 import com.example.model.TaskPriority
+import com.example.mascot.LivingTomatoOverlay
+import com.example.mascot.TomatoDebugPanel
 import com.example.notifications.FocusNotificationManager
 import com.example.notifications.SystemPermissionsHelper
 import com.example.ui.components.AllFilesAccessPermissionDialog
@@ -520,11 +522,52 @@ fun FocusTodoAppRoot(
                         messages = uiState.tomatoAiMessages,
                         isLoading = uiState.tomatoAiIsLoading,
                         language = settings.language,
+                        mascotState = uiState.mascotState.state,
                         onSaveApiKey = { viewModel.saveTomatoAiApiKey(it) },
                         onSelectModel = { viewModel.selectTomatoAiModel(it) },
                         onSendMessage = { viewModel.sendTomatoAiMessage(it) },
                         onClearChat = { viewModel.clearTomatoAiChat() },
+                        onOpenMascotDebug = { viewModel.setShowMascotDebugPanel(true) },
                         onDismiss = { viewModel.setShowTomatoAi(false) }
+                    )
+                }
+
+                // Global Living Tomato Mascot Overlay (Non-blocking, keyboard & modal aware)
+                val isAnyModalOpen = uiState.showFullScreenTimer ||
+                    uiState.showStrictBlockerSetup ||
+                    uiState.showSettings ||
+                    uiState.showReports ||
+                    uiState.showForest ||
+                    uiState.showCalendar ||
+                    uiState.showTomatoAi ||
+                    uiState.showBackgroundPermissionsModal ||
+                    uiState.showMascotDebugPanel ||
+                    uiState.pendingAutoRestorePrompt != null
+
+                LivingTomatoOverlay(
+                    mascotUiState = uiState.mascotState,
+                    language = settings.language,
+                    isModalOrTimerOpen = isAnyModalOpen,
+                    onPokeMascot = { viewModel.pokeLivingTomato() },
+                    onOpenTomatoAi = { viewModel.setShowTomatoAi(true) },
+                    onOpenDebugPanel = { viewModel.setShowMascotDebugPanel(true) },
+                    onDismissBubble = { viewModel.dismissLivingTomatoBubble() },
+                    onContextBlockedChanged = { blocked -> viewModel.setMascotContextBlocked(blocked) }
+                )
+
+                // Living Tomato Mascot Debug Panel (12 test buttons)
+                AnimatedVisibility(
+                    visible = uiState.showMascotDebugPanel,
+                    enter = fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
+                    exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 6 })
+                ) {
+                    TomatoDebugPanel(
+                        mascotUiState = uiState.mascotState,
+                        language = settings.language,
+                        onTriggerState = { viewModel.triggerMascotDebugState(it) },
+                        onTestHybridReaction = { viewModel.triggerMascotHybridReactionTest() },
+                        onForceReset = { viewModel.forceResetLivingTomato() },
+                        onDismiss = { viewModel.setShowMascotDebugPanel(false) }
                     )
                 }
 

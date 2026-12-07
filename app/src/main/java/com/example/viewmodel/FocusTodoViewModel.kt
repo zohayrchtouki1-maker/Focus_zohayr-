@@ -5,11 +5,17 @@ import android.app.Application
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.EnergyPatternTracker
 import com.example.ai.TomatoAiService
 import com.example.ai.TomatoChatMessage
 import com.example.ai.TomatoGeminiModel
 import com.example.ai.TomatoToolExecutionResult
 import com.example.ai.TomatoToolExecutor
+import com.example.mascot.LivingTomatoController
+import com.example.mascot.LivingTomatoUiState
+import com.example.mascot.ReactionCategory
+import com.example.mascot.TomatoReactionPool
+import com.example.mascot.TomatoState
 import com.example.audio.SoundSynthesizer
 import com.example.blocker.StrictAppBlockerManager
 import com.example.blocker.StrictBlockerPermissionStatus
@@ -65,6 +71,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -108,6 +115,8 @@ data class MainUiState(
     val showBackgroundPermissionsModal: Boolean = false,
     val showStrictBlockerSetup: Boolean = false,
     val showTomatoAi: Boolean = false,
+    val showMascotDebugPanel: Boolean = false,
+    val mascotState: LivingTomatoUiState = LivingTomatoUiState(),
     val tomatoAiApiKey: String = "",
     val tomatoAiSelectedModel: TomatoGeminiModel = TomatoGeminiModel.FLASH_2_5,
     val tomatoAiMessages: List<TomatoChatMessage> = emptyList(),
@@ -129,6 +138,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = FocusRepository(appContext)
     private val cloudSyncManager = FirebaseCloudSyncManager(appContext)
     private val soundSynthesizer = SoundSynthesizer()
+    private val tomatoController = LivingTomatoController(viewModelScope)
     private val saveMutex = Mutex()
     private val commitGeneration = AtomicLong(0L)
 
@@ -147,6 +157,20 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             UnreadBadgeTracker.state.collect { badges ->
                 _uiState.update { it.copy(unreadBadges = badges) }
             }
+        }
+
+        viewModelScope.launch {
+            tomatoController.uiState.collect { mState ->
+                _uiState.update { it.copy(mascotState = mState) }
+            }
+        }
+
+        // Set night-owl sleepy baseline if late at night, else peek curiously on launch
+        val launchHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (launchHour >= 23 || launchHour < 5) {
+            tomatoController.setBaseLoopState(TomatoState.SLEEPY_DOZE)
+        } else {
+            tomatoController.trigger(TomatoState.PEEK_EDGE)
         }
 
         viewModelScope.launch {
@@ -769,6 +793,22 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             newlyCreatedRecurringTask?.let {
                 FocusNotificationManager.scheduleTaskReminder(appContext, it, settings)
             }
+            val todayEpoch = DateUtils.todayEpochDay()
+            val completedToday = _uiState.value.data.tasks.count {
+                it.isCompleted && it.completedAtEpochMillis != null &&
+                    DateUtils.epochDayFromMillis(it.completedAtEpochMillis) == todayEpoch
+            }
+            if (completedToday >= 3) {
+                tomatoController.trigger(
+                    TomatoState.HYPED_FIRE,
+                    speechText = TomatoReactionPool.pick(ReactionCategory.STREAK_HYPE, settings.language)
+                )
+            } else {
+                tomatoController.trigger(
+                    TomatoState.CELEBRATE_CLAP,
+                    speechText = TomatoReactionPool.pick(ReactionCategory.TASK_DONE, settings.language)
+                )
+            }
         } else {
             val updatedTask = _uiState.value.data.tasks.find { it.id == taskId }
             if (updatedTask != null) {
@@ -1080,6 +1120,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         saveCurrentTimerToStorage()
         syncRunningTimerNotificationsAndAlarms()
         startTimerTicker()
+        tomatoController.setBaseLoopState(TomatoState.DEEP_FOCUS)
     }
 
     fun pauseTimer() {
@@ -1101,11 +1142,13 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         FocusNotificationManager.cancelExactTimerCompletionAlarm(appContext)
         updateOngoingNotificationTick()
         syncWhiteNoise()
+        tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
     }
 
     fun stopOrAbandonTimer() {
         val timer = _uiState.value.timer
         val settings = _uiState.value.data.settings
+        val wasRunningFocus = timer.isRunning && timer.phase == TimerPhase.FOCUS
         timerJob?.cancel()
 
         FocusNotificationManager.cancelOngoingTimerNotification(appContext)
@@ -1142,6 +1185,14 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         }
         saveCurrentTimerToStorage()
         syncWhiteNoise()
+        tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
+        if (wasRunningFocus) {
+            EnergyPatternTracker.recordAbortedSession(appContext)
+            tomatoController.trigger(
+                TomatoState.FURIOUS_SHAKE,
+                speechText = TomatoReactionPool.pick(ReactionCategory.TIMER_ABORTED, settings.language)
+            )
+        }
     }
 
     fun skipBreak() {
@@ -1202,6 +1253,14 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         }
         saveCurrentTimerToStorage()
         syncWhiteNoise()
+        tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
+        if (wasRunningFocus) {
+            EnergyPatternTracker.recordAbortedSession(appContext)
+            tomatoController.trigger(
+                TomatoState.FURIOUS_SHAKE,
+                speechText = TomatoReactionPool.pick(ReactionCategory.TIMER_ABORTED, settings.language)
+            )
+        }
     }
 
     fun toggleStrictMode() {
@@ -1336,6 +1395,12 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 durationMinutes = mins,
                 isStopwatch = false,
                 incrementPomodoro = true
+            )
+            EnergyPatternTracker.recordFocusSession(appContext, mins)
+            tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
+            tomatoController.trigger(
+                TomatoState.EPIC_VICTORY,
+                speechText = TomatoReactionPool.pick(ReactionCategory.POMODORO_DONE, settings.language)
             )
 
             val newCycle = t.cycleCount + 1
@@ -1772,6 +1837,70 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         syncWhiteNoise()
     }
 
+    // --- Living Tomato Mascot Controls ---
+
+    fun setShowMascotDebugPanel(show: Boolean) {
+        _uiState.update { it.copy(showMascotDebugPanel = show) }
+    }
+
+    fun pokeLivingTomato() {
+        val lang = _uiState.value.data.settings.language
+        tomatoController.trigger(
+            TomatoState.SQUASH_POKE,
+            speechText = TomatoReactionPool.pick(ReactionCategory.POKE_TAP, lang)
+        )
+    }
+
+    fun dismissLivingTomatoBubble() {
+        tomatoController.dismissSpeechBubble()
+    }
+
+    fun setMascotContextBlocked(blocked: Boolean) {
+        tomatoController.setContextBlocked(blocked)
+    }
+
+    fun triggerMascotDebugState(state: TomatoState) {
+        val lang = _uiState.value.data.settings.language
+        val sampleBubble = when (state) {
+            TomatoState.CELEBRATE_CLAP -> TomatoReactionPool.pick(ReactionCategory.TASK_DONE, lang)
+            TomatoState.EPIC_VICTORY -> TomatoReactionPool.pick(ReactionCategory.POMODORO_DONE, lang)
+            TomatoState.FURIOUS_SHAKE -> TomatoReactionPool.pick(ReactionCategory.TIMER_ABORTED, lang)
+            TomatoState.HYPED_FIRE -> TomatoReactionPool.pick(ReactionCategory.STREAK_HYPE, lang)
+            TomatoState.SQUASH_POKE -> TomatoReactionPool.pick(ReactionCategory.POKE_TAP, lang)
+            TomatoState.SAD_MELT -> TomatoReactionPool.pick(ReactionCategory.MISSED_DEADLINE, lang)
+            TomatoState.SLEEPY_DOZE -> TomatoReactionPool.pick(ReactionCategory.SLEEPY_NIGHT, lang)
+            TomatoState.PEEK_EDGE -> TomatoReactionPool.pick(ReactionCategory.PEEK_CURIOUS, lang)
+            TomatoState.DEEP_FOCUS -> TomatoReactionPool.pick(ReactionCategory.FOCUS_START, lang)
+            else -> null
+        }
+        tomatoController.trigger(state, speechText = sampleBubble, force = true)
+    }
+
+    fun triggerMascotHybridReactionTest() {
+        val lang = _uiState.value.data.settings.language
+        val category = ReactionCategory.entries.random()
+        val state = when (category) {
+            ReactionCategory.TASK_DONE -> TomatoState.CELEBRATE_CLAP
+            ReactionCategory.POMODORO_DONE -> TomatoState.EPIC_VICTORY
+            ReactionCategory.TIMER_ABORTED -> TomatoState.FURIOUS_SHAKE
+            ReactionCategory.STREAK_HYPE -> TomatoState.HYPED_FIRE
+            ReactionCategory.POKE_TAP -> TomatoState.SQUASH_POKE
+            ReactionCategory.MISSED_DEADLINE -> TomatoState.SAD_MELT
+            ReactionCategory.SLEEPY_NIGHT -> TomatoState.SLEEPY_DOZE
+            ReactionCategory.PEEK_CURIOUS -> TomatoState.PEEK_EDGE
+            ReactionCategory.FOCUS_START -> TomatoState.DEEP_FOCUS
+        }
+        tomatoController.trigger(
+            state,
+            speechText = TomatoReactionPool.pick(category, lang),
+            force = true
+        )
+    }
+
+    fun forceResetLivingTomato() {
+        tomatoController.forceResetToIdle()
+    }
+
     // --- Tomato AI Autonomous Chat & Tool Execution ---
 
     fun setShowTomatoAi(show: Boolean) {
@@ -1843,6 +1972,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 tomatoAiIsLoading = true
             )
         }
+        tomatoController.trigger(TomatoState.THINKING_AI)
 
         viewModelScope.launch {
             try {
@@ -1861,6 +1991,14 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                                 tomatoAiIsLoading = false
                             )
                         }
+                        if (_uiState.value.mascotState.state == TomatoState.THINKING_AI) {
+                            val nextState = if (replyMsg.executedActions.isNotEmpty()) {
+                                TomatoState.CELEBRATE_CLAP
+                            } else {
+                                TomatoState.IDLE_BREATHE
+                            }
+                            tomatoController.trigger(nextState, force = true)
+                        }
                     },
                     onFailure = { err ->
                         val errMsg = TomatoChatMessage(
@@ -1874,6 +2012,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                                 tomatoAiIsLoading = false
                             )
                         }
+                        tomatoController.trigger(TomatoState.SAD_MELT, force = true)
                     }
                 )
             } catch (e: CancellationException) {
@@ -1890,6 +2029,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                         tomatoAiIsLoading = false
                     )
                 }
+                tomatoController.trigger(TomatoState.SAD_MELT, force = true)
             }
         }
     }
@@ -2220,6 +2360,152 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             },
             humanSummary = "📁 تم إنشاء المشروع: \"$cleanName\""
         )
+    }
+
+    override fun executeBreakDownTask(
+        taskId: String?,
+        targetTitle: String?,
+        subtasks: List<String>
+    ): TomatoToolExecutionResult {
+        val cleanSubs = subtasks.map { it.trim() }.filter { it.isNotEmpty() }.take(6)
+        if (cleanSubs.isEmpty()) {
+            return TomatoToolExecutionResult(
+                functionName = "break_down_task",
+                resultJson = JSONObject().put("status", "error").put("message", "No subtasks provided"),
+                humanSummary = "⚠️ لم يتم تقديم خطوات فرعية"
+            )
+        }
+
+        var target = findTaskByIdOrTitle(taskId, targetTitle)
+        if (target == null) {
+            val newTitle = targetTitle?.trim()?.takeIf { it.isNotEmpty() } ?: "مهمة مقسمة"
+            val created = TaskItem(
+                title = newTitle,
+                estimatedPomodoros = cleanSubs.size.coerceIn(1, 8),
+                dueDateEpochDay = DateUtils.todayEpochDay()
+            )
+            commitData { data -> data.copy(tasks = listOf(created) + data.tasks) }
+            target = created
+        }
+
+        val now = System.currentTimeMillis()
+        val newSubtasks = cleanSubs.mapIndexed { idx, subTitle ->
+            SubtaskItem(
+                title = subTitle,
+                parentTaskId = target.id,
+                sortOrder = target.subtasks.size + idx,
+                createdAt = now,
+                updatedAt = now
+            )
+        }
+        updateTask(target.id) { t ->
+            t.copy(
+                subtasks = t.subtasks + newSubtasks,
+                estimatedPomodoros = max(t.estimatedPomodoros, cleanSubs.size)
+            )
+        }
+
+        return TomatoToolExecutionResult(
+            functionName = "break_down_task",
+            resultJson = JSONObject().apply {
+                put("status", "success")
+                put("taskId", target.id)
+                put("title", target.title)
+                put("addedSubtasksCount", newSubtasks.size)
+            },
+            humanSummary = "🧩 تم تقسيم \"${target.title}\" إلى ${newSubtasks.size} خطوات عملية"
+        )
+    }
+
+    override fun executeStartPomodoro(
+        durationMinutes: Int?,
+        taskTitle: String?
+    ): TomatoToolExecutionResult {
+        val matchedTask = if (!taskTitle.isNullOrBlank()) {
+            findTaskByIdOrTitle(null, taskTitle)
+        } else null
+
+        if (durationMinutes != null && durationMinutes in 1..120) {
+            updateSettings { it.copy(pomodoroMinutes = durationMinutes) }
+        }
+
+        startFocusForTask(matchedTask?.id, openFullScreen = true)
+        setShowTomatoAi(false)
+
+        val label = matchedTask?.title ?: taskTitle ?: "Focus Session"
+        val mins = durationMinutes ?: _uiState.value.data.settings.pomodoroMinutes
+        return TomatoToolExecutionResult(
+            functionName = "start_pomodoro",
+            resultJson = JSONObject().apply {
+                put("status", "success")
+                put("durationMinutes", mins)
+                put("taskTitle", label)
+            },
+            humanSummary = "🍅 تم تشغيل مؤقت البومودورو ($mins دقيقة) لـ \"$label\""
+        )
+    }
+
+    override fun executeRescheduleMissedTasks(): TomatoToolExecutionResult {
+        val today = DateUtils.todayEpochDay()
+        val overdue = _uiState.value.data.tasks.filter {
+            !it.isCompleted && it.dueDateEpochDay != null && it.dueDateEpochDay < today
+        }
+        if (overdue.isEmpty()) {
+            return TomatoToolExecutionResult(
+                functionName = "reschedule_missed_tasks",
+                resultJson = JSONObject().put("status", "success").put("rescheduledCount", 0),
+                humanSummary = "✅ لا توجد مهام متأخرة لإعادة جدولتها"
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val overdueIds = overdue.map { it.id }.toSet()
+        // Spread first 3 into Today, remaining into Tomorrow to prevent overwhelm
+        val idToNewDay = overdue.mapIndexed { idx, task ->
+            task.id to (if (idx < 3) today else today + 1)
+        }.toMap()
+
+        commitData { data ->
+            data.copy(
+                tasks = data.tasks.map { task ->
+                    if (task.id in overdueIds) {
+                        task.copy(
+                            dueDateEpochDay = idToNewDay[task.id] ?: today,
+                            updatedAtEpochMillis = now
+                        )
+                    } else task
+                }
+            )
+        }
+
+        return TomatoToolExecutionResult(
+            functionName = "reschedule_missed_tasks",
+            resultJson = JSONObject().apply {
+                put("status", "success")
+                put("rescheduledCount", overdue.size)
+            },
+            humanSummary = "📅 تمت إعادة جدولة ${overdue.size} مهام متأخرة بواقعية بين اليوم وغداً"
+        )
+    }
+
+    override fun executeTriggerMascotState(
+        stateName: String,
+        reactionText: String?
+    ): TomatoToolExecutionResult {
+        val resolved = TomatoState.fromNameOrNull(stateName) ?: TomatoState.IDLE_BREATHE
+        tomatoController.trigger(resolved, speechText = reactionText, force = true)
+        return TomatoToolExecutionResult(
+            functionName = "trigger_mascot_state",
+            resultJson = JSONObject().apply {
+                put("status", "success")
+                put("state", resolved.name)
+            },
+            humanSummary = "🍅 تفاعل طماطم: ${resolved.name}"
+        )
+    }
+
+    override fun getEnergyPatternSummary(): JSONObject {
+        return EnergyPatternTracker.getSummaryJson(appContext, _uiState.value.data)
     }
 
     // --- Optional Hybrid Cloud Sync & Google Authentication ---

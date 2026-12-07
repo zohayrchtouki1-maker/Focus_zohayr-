@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Science
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,8 +83,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ai.TomatoAiService
 import com.example.ai.TomatoChatMessage
 import com.example.ai.TomatoGeminiModel
+import com.example.mascot.LivingTomatoEngine
+import com.example.mascot.TomatoState
 import com.example.model.AppLanguage
 import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.DarkBackground
@@ -233,6 +239,7 @@ fun SmilingTomatoMascotIcon(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TomatoAiDialog(
     apiKey: String,
@@ -240,10 +247,12 @@ fun TomatoAiDialog(
     messages: List<TomatoChatMessage>,
     isLoading: Boolean,
     language: AppLanguage,
+    mascotState: TomatoState = TomatoState.IDLE_BREATHE,
     onSaveApiKey: (String) -> Unit,
     onSelectModel: (TomatoGeminiModel) -> Unit = {},
     onSendMessage: (String) -> Unit,
     onClearChat: () -> Unit,
+    onOpenMascotDebug: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
@@ -291,7 +300,10 @@ fun TomatoAiDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    SmilingTomatoMascotIcon(size = 40.dp)
+                    LivingTomatoEngine(
+                        state = if (isLoading) TomatoState.THINKING_AI else mascotState,
+                        size = 44.dp
+                    )
                     Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -404,6 +416,20 @@ fun TomatoAiDialog(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+
+                    IconButton(
+                        onClick = onOpenMascotDebug,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .testTag("tomato_ai_debug_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Science,
+                            contentDescription = if (isArabic) "اختبار حركات طماطم" else "Mascot Debug Lab",
+                            tint = DarkIconMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
 
                     IconButton(
@@ -648,7 +674,10 @@ fun TomatoAiDialog(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            SmilingTomatoMascotIcon(size = 68.dp)
+                            LivingTomatoEngine(
+                                state = if (isLoading) TomatoState.THINKING_AI else TomatoState.PEEK_EDGE,
+                                size = 82.dp
+                            )
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
                                 text = if (isArabic) "مرحباً! أنا Tomato AI 🍅" else "Hi! I'm Tomato AI 🍅",
@@ -660,9 +689,9 @@ fun TomatoAiDialog(
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = if (isArabic) {
-                                    "أنا مطّلع تلقائياً على جميع مهامك، مشاريعك، وإحصائياتك الحالية. اطلب مني تنظيم جدول دراستك أو إضافة وتعديل المهام والتذكيرات وسأنفذها فوراً!"
+                                    "أنا مطّلع تلقائياً على جميع مهامك، مشاريعك، وساعات تركيزك. اطلب مني خطة الصباح، مراجعة المساء، تقسيم مهمة، أو تشغيل البومودورو فوراً!"
                                 } else {
-                                    "I have full live awareness of your tasks, projects, and focus stats. Ask me to build a study schedule, add tasks, or set reminders and I'll execute them automatically!"
+                                    "I have live awareness of your tasks, streaks, and energy patterns. Ask for a Morning Briefing, Nightly Review, task breakdown, or start a Pomodoro directly!"
                                 },
                                 fontSize = 13.sp,
                                 color = DarkTextSecondary,
@@ -670,6 +699,36 @@ fun TomatoAiDialog(
                                 lineHeight = 19.sp,
                                 modifier = Modifier.widthIn(max = 420.dp)
                             )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.widthIn(max = 420.dp)
+                            ) {
+                                val quickActions = listOf(
+                                    (if (isArabic) "☀️ خطة الصباح" else "☀️ Morning Plan") to TomatoAiService.buildDailyBriefingPrompt(isArabic),
+                                    (if (isArabic) "🌙 مراجعة المساء" else "🌙 Nightly Review") to TomatoAiService.buildNightlyReviewPrompt(isArabic),
+                                    (if (isArabic) "📅 ترتيب المتأخرة" else "📅 Reschedule Overdue") to (if (isArabic) "أعد جدولة مهامي المتأخرة بواقعية" else "Smartly reschedule my overdue tasks"),
+                                    (if (isArabic) "🍅 ابدأ جلسة 25 د" else "🍅 Start 25m Focus") to (if (isArabic) "ابدأ جلسة بومودورو 25 دقيقة الآن" else "Start a 25 minute Pomodoro session now")
+                                )
+                                quickActions.forEach { (label, prompt) ->
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(DarkSurfaceVariant)
+                                            .border(1.dp, CoralPrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                            .clickable { onSendMessage(prompt) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = DarkTextPrimary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(

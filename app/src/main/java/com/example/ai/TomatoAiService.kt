@@ -84,7 +84,94 @@ interface TomatoToolExecutor {
         folderName: String?
     ): TomatoToolExecutionResult
 
+    fun executeBreakDownTask(
+        taskId: String?,
+        targetTitle: String?,
+        subtasks: List<String>
+    ): TomatoToolExecutionResult
+
+    fun executeStartPomodoro(
+        durationMinutes: Int?,
+        taskTitle: String?
+    ): TomatoToolExecutionResult
+
+    fun executeRescheduleMissedTasks(): TomatoToolExecutionResult
+
+    fun executeTriggerMascotState(
+        stateName: String,
+        reactionText: String?
+    ): TomatoToolExecutionResult
+
+    fun getEnergyPatternSummary(): JSONObject
+
     fun getCurrentStateSnapshot(): Pair<AppBackupState, TimerUiState>
+}
+
+/**
+ * Lightweight Habit & Energy Pattern Memory persisted locally in SharedPreferences.
+ * Tracks focus sessions by hour-of-day and procrastination patterns over a 7-day rolling window.
+ */
+object EnergyPatternTracker {
+    private const val PREF_ENERGY_PATTERNS = "tomato_ai_energy_patterns_json"
+
+    fun recordFocusSession(context: Context, durationMinutes: Int) {
+        try {
+            val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PREF_ENERGY_PATTERNS, "{}") ?: "{}"
+            val root = JSONObject(raw)
+            val hoursObj = root.optJSONObject("focusByHour") ?: JSONObject()
+            val cal = java.util.Calendar.getInstance()
+            val hourKey = String.format(Locale.ENGLISH, "%02d", cal.get(java.util.Calendar.HOUR_OF_DAY))
+            hoursObj.put(hourKey, hoursObj.optInt(hourKey, 0) + durationMinutes.coerceAtLeast(1))
+            root.put("focusByHour", hoursObj)
+            root.put("totalSessionsTracked", root.optInt("totalSessionsTracked", 0) + 1)
+            root.put("lastUpdatedMillis", System.currentTimeMillis())
+            prefs.edit().putString(PREF_ENERGY_PATTERNS, root.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun recordAbortedSession(context: Context) {
+        try {
+            val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PREF_ENERGY_PATTERNS, "{}") ?: "{}"
+            val root = JSONObject(raw)
+            root.put("abortedSessions", root.optInt("abortedSessions", 0) + 1)
+            root.put("lastUpdatedMillis", System.currentTimeMillis())
+            prefs.edit().putString(PREF_ENERGY_PATTERNS, root.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun getSummaryJson(context: Context, state: AppBackupState): JSONObject {
+        return try {
+            val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PREF_ENERGY_PATTERNS, "{}") ?: "{}"
+            val root = JSONObject(raw)
+            val hoursObj = root.optJSONObject("focusByHour") ?: JSONObject()
+
+            // Find top 2 best focus hours
+            val hourPairs = mutableListOf<Pair<String, Int>>()
+            val keys = hoursObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                hourPairs.add(k to hoursObj.optInt(k, 0))
+            }
+            val bestHours = hourPairs.sortedByDescending { it.second }.take(2).map { "${it.first}:00 (${it.second}m)" }
+
+            val todayEpoch = DateUtils.todayEpochDay()
+            val overdueCount = state.tasks.count { !it.isCompleted && it.dueDateEpochDay != null && it.dueDateEpochDay < todayEpoch }
+
+            JSONObject().apply {
+                put("bestFocusHours", if (bestHours.isEmpty()) "Insufficient data yet" else bestHours.joinToString(", "))
+                put("totalSessionsTracked", root.optInt("totalSessionsTracked", state.focusRecords.size))
+                put("abortedSessions", root.optInt("abortedSessions", 0))
+                put("currentOverdueTasks", overdueCount)
+            }
+        } catch (_: Exception) {
+            JSONObject().put("bestFocusHours", "Unknown")
+        }
+    }
 }
 
 enum class TomatoGeminiModel(
@@ -154,7 +241,11 @@ object TomatoAiService {
         return "https://generativelanguage.googleapis.com/v1beta/models/$resolvedModel:generateContent?key=${apiKey.trim()}"
     }
 
-    fun buildLiveAppContextPrompt(state: AppBackupState, timer: TimerUiState): String {
+    fun buildLiveAppContextPrompt(
+        state: AppBackupState,
+        timer: TimerUiState,
+        energyPattern: JSONObject = JSONObject()
+    ): String {
         val nowMillis = System.currentTimeMillis()
         val nowDate = Date(nowMillis)
         val todayEpoch = DateUtils.todayEpochDay()
@@ -172,16 +263,47 @@ object TomatoAiService {
         }
         val todayFocusMinutes = todayRecords.sumOf { it.durationMinutes }
         val todaySessionsCount = todayRecords.size
+        val pendingCount = state.tasks.count { !it.isCompleted }
+        val completedTodayCount = state.tasks.count {
+            it.isCompleted && it.completedAtEpochMillis != null && DateUtils.epochDayFromMillis(it.completedAtEpochMillis) == todayEpoch
+        }
+        val missedCount = state.tasks.count {
+            !it.isCompleted && it.dueDateEpochDay != null && it.dueDateEpochDay < todayEpoch
+        }
+
+        // Compute current consecutive day streak
+        val activeDays = state.focusRecords.map { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) }.toSet()
+        var currentStreak = 0
+        var checkDay = todayEpoch
+        if (!activeDays.contains(checkDay)) checkDay -= 1
+        while (activeDays.contains(checkDay)) {
+            currentStreak++
+            checkDay--
+        }
+
+        val compactLiveJson = JSONObject().apply {
+            put("currentTime", "$dateStr $timeStr")
+            put("pendingTasks", pendingCount)
+            put("completedToday", completedTodayCount)
+            put("missedTasks", missedCount)
+            put("currentStreak", currentStreak)
+            put("focusMinutesToday", todayFocusMinutes)
+            put("userEnergyPattern", energyPattern)
+        }
 
         return buildString {
-            appendLine("You are 'Tomato AI' (طماطم الذكي 🍅), an intelligent, warm, proactive, and autonomous productivity & study assistant built directly into the 'FocusTomato' Pomodoro & task management app.")
+            appendLine("You are 'Tomato AI' (طماطم الذكي 🍅), an intelligent, warm, witty, proactive, and autonomous productivity co-pilot inside 'TOFO — BY ZOHAYR' (Focus_zohayr).")
             appendLine("Always reply in the same language the user writes in (default to clear, natural Arabic if the user writes in Arabic).")
             appendLine("CRITICAL AUTONOMOUS EXECUTION RULE:")
-            appendLine("- You have direct Function Calling tools (`addTask`, `updateTask`, `completeTask`, `deleteTask`, `createProject`) connected to the live app database and alarm scheduler.")
-            appendLine("- Whenever the user asks to add tasks, create a study schedule/program, edit/reschedule a task, set an alarm/reminder, complete a task, delete a task, or create a project, you MUST invoke the corresponding tool function(s) IMMEDIATELY and AUTONOMOUSLY without asking the user to confirm first.")
+            appendLine("- You have direct Function Calling tools (`addTask`, `updateTask`, `completeTask`, `deleteTask`, `createProject`, `break_down_task`, `start_pomodoro`, `reschedule_missed_tasks`, `trigger_mascot_state`) connected to the live app database, Pomodoro timer, alarm scheduler, and living mascot.")
+            appendLine("- Whenever the user asks to add tasks, break down a big task, start a Pomodoro timer, reschedule missed/overdue tasks, edit/complete/delete a task, or create a project, invoke the corresponding tool(s) IMMEDIATELY and AUTONOMOUSLY without asking for confirmation first.")
+            appendLine("- You can also call `trigger_mascot_state` alongside your response to express emotion (`CELEBRATE_CLAP`, `EPIC_VICTORY`, `FURIOUS_SHAKE`, `DEEP_FOCUS`, `HYPED_FIRE`, `SAD_MELT`, `SLEEPY_DOZE`, `PEEK_EDGE`).")
             appendLine("- Avoid creating duplicate tasks if an identical pending task already exists in the live context; update it instead if appropriate.")
             appendLine("- When calculating `estimatedPomodoros` from hours/minutes, divide the requested duration by the user's Pomodoro duration (${state.settings.pomodoroMinutes} minutes per Pomodoro). For example, 1 hour = ${maxOf(1, 60 / state.settings.pomodoroMinutes.coerceAtLeast(1))} Pomodoros.")
             appendLine("- For `reminderTime`, always pass 24-hour `HH:mm` format (e.g., `08:00`, `14:30`, `19:00`).")
+            appendLine()
+            appendLine("=== COMPACT TELEMETRY SNAPSHOT (JSON) ===")
+            appendLine(compactLiveJson.toString())
             appendLine()
             appendLine("=== LIVE APP STATE SNAPSHOT (REAL-TIME) ===")
             appendLine("Current Date: $dateStr ($dayNameAr / $dayNameEn) | Today EpochDay: $todayEpoch")
@@ -191,8 +313,8 @@ object TomatoAiService {
             appendLine("- Pomodoro Duration: ${state.settings.pomodoroMinutes} min | Short Break: ${state.settings.shortBreakMinutes} min | Long Break: ${state.settings.longBreakMinutes} min (every ${state.settings.longBreakInterval} sessions)")
             appendLine("- Task Reminders Enabled: ${state.settings.enableTaskReminders} | Strict App Blocker Enabled: ${state.settings.strictBlockerEnabled}")
             appendLine("- Timer Currently Running: ${timer.isRunning} (Phase: ${timer.phase}, Remaining: ${timer.remainingSeconds / 60}m ${timer.remainingSeconds % 60}s)")
-            appendLine("- Today's Completed Focus Sessions: $todaySessionsCount sessions ($todayFocusMinutes minutes focused today)")
-            appendLine("- Total Pending Tasks: ${state.tasks.count { !it.isCompleted }} | Total Completed Tasks: ${state.tasks.count { it.isCompleted }}")
+            appendLine("- Today's Completed Focus Sessions: $todaySessionsCount sessions ($todayFocusMinutes minutes focused today) | Streak: $currentStreak days")
+            appendLine("- Total Pending Tasks: $pendingCount | Completed Today: $completedTodayCount | Missed/Overdue Tasks: $missedCount")
             appendLine()
             appendLine("--- Existing Folders (${state.folders.size}) ---")
             if (state.folders.isEmpty()) {
@@ -535,7 +657,152 @@ object TomatoAiService {
             }
         )
 
+        // 6. break_down_task
+        declarations.put(
+            JSONObject().apply {
+                put("name", "break_down_task")
+                put(
+                    "description",
+                    "Splits an overwhelming task into 3 to 5 concrete, actionable micro-tasks (saved as subtasks on the target task)."
+                )
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put(
+                                    "taskId",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "Optional TaskID from live context.")
+                                )
+                                put(
+                                    "targetTitle",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "Title of the task to break down (if taskId is omitted, or to create it if not found).")
+                                )
+                                put(
+                                    "subtasks",
+                                    JSONObject()
+                                        .put("type", "ARRAY")
+                                        .put("items", JSONObject().put("type", "STRING"))
+                                        .put("description", "3 to 5 concrete micro-task titles.")
+                                )
+                            }
+                        )
+                        put("required", JSONArray().put("subtasks"))
+                    }
+                )
+            }
+        )
+
+        // 7. start_pomodoro
+        declarations.put(
+            JSONObject().apply {
+                put("name", "start_pomodoro")
+                put(
+                    "description",
+                    "Launches the Pomodoro focus timer directly in the app for a specific task or duration."
+                )
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put(
+                                    "durationMinutes",
+                                    JSONObject()
+                                        .put("type", "INTEGER")
+                                        .put("description", "Optional custom duration in minutes (e.g. 25, 45, 15). Uses app default if omitted.")
+                                )
+                                put(
+                                    "taskTitle",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "Optional task title to focus on.")
+                                )
+                            }
+                        )
+                    }
+                )
+            }
+        )
+
+        // 8. reschedule_missed_tasks
+        declarations.put(
+            JSONObject().apply {
+                put("name", "reschedule_missed_tasks")
+                put(
+                    "description",
+                    "Smartly moves all overdue/missed pending tasks to realistic slots (Today & Tomorrow) so the user can catch up without overwhelm."
+                )
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject())
+                    }
+                )
+            }
+        )
+
+        // 9. trigger_mascot_state
+        declarations.put(
+            JSONObject().apply {
+                put("name", "trigger_mascot_state")
+                put(
+                    "description",
+                    "Triggers an expressive animation on the Living Tomato Mascot to match your emotional reply."
+                )
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put(
+                                    "stateName",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "One of: IDLE_BREATHE, PEEK_EDGE, CELEBRATE_CLAP, EPIC_VICTORY, FURIOUS_SHAKE, DEEP_FOCUS, SQUASH_POKE, SLEEPY_DOZE, SAD_MELT, HYPED_FIRE.")
+                                )
+                                put(
+                                    "reactionText",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "Optional short speech-bubble text (under 80 chars).")
+                                )
+                            }
+                        )
+                        put("required", JSONArray().put("stateName"))
+                    }
+                )
+            }
+        )
+
         return JSONArray().put(JSONObject().put("functionDeclarations", declarations))
+    }
+
+    fun buildDailyBriefingPrompt(isArabic: Boolean): String {
+        return if (isArabic) {
+            "قدّم لي 'خطة الصباح' اليوم: استعرض مهامي المعلقة والمتأخرة وساعات تركيزي المثالية، واقترح أهم 3 أولويات لليوم مع عدد جلسات البومودورو المناسبة، وأعد جدولة أي مهام متأخرة بواقعية."
+        } else {
+            "Give me my Morning Focus Briefing: review my pending/missed tasks and best focus hours, propose my top 3 priorities for today with Pomodoro estimates, and smartly reschedule any overdue tasks."
+        }
+    }
+
+    fun buildNightlyReviewPrompt(isArabic: Boolean): String {
+        return if (isArabic) {
+            "قدّم لي 'مراجعة المساء': قيّم إنجازاتي ودقائق التركيز اليوم بأسلوب طماطم الذكي المرح والصريح (إشادة بالإنجازات أو تحفيز ساخر لطيف على التأجيل)، واقترح خطوة سريعة للغد."
+        } else {
+            "Give me my Nightly Review: evaluate my completed tasks and focus minutes today in Tomato's witty, honest style (celebrate wins or playfully roast procrastination), and suggest one quick win for tomorrow."
+        }
     }
 
     suspend fun sendMessageWithAutonomousTools(
@@ -579,7 +846,8 @@ object TomatoAiService {
             while (loopCount < maxToolLoops) {
                 loopCount++
                 val (currentState, currentTimer) = executor.getCurrentStateSnapshot()
-                val systemPrompt = buildLiveAppContextPrompt(currentState, currentTimer)
+                val energyPattern = executor.getEnergyPatternSummary()
+                val systemPrompt = buildLiveAppContextPrompt(currentState, currentTimer, energyPattern)
 
                 val requestPayload = JSONObject().apply {
                     put(
@@ -779,6 +1047,36 @@ object TomatoAiService {
                 val colorHex = args.optString("colorHex", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 val folderName = args.optString("folderName", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 executor.executeCreateProject(name, colorHex, folderName)
+            }
+
+            "break_down_task" -> {
+                val taskId = args.optString("taskId", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val targetTitle = args.optString("targetTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val subtasksArr = args.optJSONArray("subtasks") ?: JSONArray()
+                val subtasks = mutableListOf<String>()
+                for (i in 0 until subtasksArr.length()) {
+                    val s = subtasksArr.optString(i, "").trim()
+                    if (s.isNotEmpty()) subtasks.add(s)
+                }
+                executor.executeBreakDownTask(taskId, targetTitle, subtasks)
+            }
+
+            "start_pomodoro" -> {
+                val durationMinutes = if (args.has("durationMinutes") && !args.isNull("durationMinutes")) {
+                    args.optInt("durationMinutes", 25).coerceIn(1, 120)
+                } else null
+                val taskTitle = args.optString("taskTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                executor.executeStartPomodoro(durationMinutes, taskTitle)
+            }
+
+            "reschedule_missed_tasks" -> {
+                executor.executeRescheduleMissedTasks()
+            }
+
+            "trigger_mascot_state" -> {
+                val stateName = args.optString("stateName", "IDLE_BREATHE").trim()
+                val reactionText = args.optString("reactionText", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                executor.executeTriggerMascotState(stateName, reactionText)
             }
 
             else -> TomatoToolExecutionResult(
