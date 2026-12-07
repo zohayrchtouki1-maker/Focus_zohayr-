@@ -1254,13 +1254,6 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         saveCurrentTimerToStorage()
         syncWhiteNoise()
         tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
-        if (wasRunningFocus) {
-            EnergyPatternTracker.recordAbortedSession(appContext)
-            tomatoController.trigger(
-                TomatoState.FURIOUS_SHAKE,
-                speechText = TomatoReactionPool.pick(ReactionCategory.TIMER_ABORTED, settings.language)
-            )
-        }
     }
 
     fun toggleStrictMode() {
