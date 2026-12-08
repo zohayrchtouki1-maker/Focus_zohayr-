@@ -51,6 +51,19 @@ import com.example.mascot.LivingTomatoOverlay
 import com.example.mascot.TomatoDebugPanel
 import com.example.notifications.FocusNotificationManager
 import com.example.notifications.SystemPermissionsHelper
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.graphics.Color
+import com.example.ui.components.AvatarPickerDialog
+import com.example.ui.components.TomatoOnboardingScreen
+import com.example.ui.components.TomatoTakeoverModal
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkTextPrimary
+import com.example.ui.theme.ForestEmerald
+import kotlinx.coroutines.delay
 import com.example.ui.components.AllFilesAccessPermissionDialog
 import com.example.ui.components.BackgroundTimerPermissionsDialog
 import com.example.ui.components.CalendarDialog
@@ -91,6 +104,7 @@ class MainActivity : ComponentActivity() {
                     viewModel.handleNotificationSectionIntent(section)
                     intent?.removeExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)
                 }
+                viewModel.handleLauncherShortcutAction(intent?.action)
             }
 
             DisposableEffect(Unit) {
@@ -107,6 +121,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.handleNotificationSectionIntent(section)
                         newIntent.removeExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)
                     }
+                    viewModel.handleLauncherShortcutAction(newIntent.action)
                 }
                 addOnNewIntentListener(listener)
                 onDispose {
@@ -180,6 +195,32 @@ fun FocusTodoAppRoot(
                 return@FocusTodoTheme
             }
 
+            if (!uiState.hasCompletedOnboarding) {
+                TomatoOnboardingScreen(
+                    currentLanguage = settings.language,
+                    initialProfile = uiState.userProfile,
+                    isSigningIn = uiState.cloudSync.isSigningIn,
+                    authWelcomeMessage = uiState.onboardingAuthWelcomeMessage,
+                    isReturningUser = uiState.onboardingIsReturningUser,
+                    onSelectLanguage = { viewModel.setLanguage(it) },
+                    onStartGoogleSignIn = { act, draft, onFallback ->
+                        viewModel.startOnboardingGoogleSignIn(act, draft, onFallback)
+                    },
+                    onLegacyGoogleSignInResult = { data, draft ->
+                        viewModel.handleOnboardingLegacyGoogleSignInResult(data, draft)
+                    },
+                    onCompleteOnboarding = { viewModel.completeOnboarding(it) }
+                )
+                return@FocusTodoTheme
+            }
+
+            LaunchedEffect(uiState.isLoaded, uiState.hasCompletedOnboarding) {
+                if (uiState.isLoaded && uiState.hasCompletedOnboarding) {
+                    delay(1200L)
+                    viewModel.maybeShowTomatoCoachTip()
+                }
+            }
+
             val selectedTask = uiState.data.tasks.find { it.id == uiState.selectedTaskId }
 
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -209,6 +250,8 @@ fun FocusTodoAppRoot(
                                 onDeleteTag = { viewModel.deleteTag(it) },
                                 onOpenCalendar = { viewModel.setShowCalendar(true) },
                                 onOpenTomatoAi = { viewModel.setShowTomatoAi(true) },
+                                onOpenAvatarPicker = { viewModel.setShowAvatarPicker(true) },
+                                onDismissGreetingBanner = { viewModel.dismissGreetingBannerToday() },
                                 modifier = Modifier.width(290.dp)
                             )
 
@@ -231,7 +274,15 @@ fun FocusTodoAppRoot(
                                     },
                                     onToggleTaskCompleted = { viewModel.toggleTaskCompleted(it) },
                                     onInspectTask = { viewModel.openTaskInspector(it) },
-                                    onStartFocusForTask = { viewModel.startFocusForTask(it, openFullScreen = true) }
+                                    onStartFocusForTask = { viewModel.startFocusForTask(it, openFullScreen = true) },
+                                    onDeleteTaskWithUndo = { viewModel.deleteTaskWithUndo(it) },
+                                    onCycleTaskPriority = { viewModel.cycleTaskPriority(it) },
+                                    onBreakDownTaskWithAi = { viewModel.breakDownTaskWithAi(it) },
+                                    onPostponeTaskToTomorrow = { viewModel.postponeTaskToTomorrow(it) },
+                                    onDuplicateTask = { viewModel.duplicateTask(it) },
+                                    onQuickFocus25Min = { viewModel.startQuickFocus25Min() },
+                                    onOpenTomatoAi = { viewModel.setShowTomatoAi(true) },
+                                    onShortcutUsed = { viewModel.markShortcutUsed(it) }
                                 )
 
                                 FloatingMiniTimerBar(
@@ -261,6 +312,7 @@ fun FocusTodoAppRoot(
                                     onDeleteSubtask = { viewModel.deleteSubtask(selectedTask.id, it) },
                                     onStartFocus = { viewModel.startFocusForTask(selectedTask.id, openFullScreen = true) },
                                     onDeleteTask = { viewModel.deleteTask(selectedTask.id) },
+                                    onBreakDownWithAi = { viewModel.breakDownTaskWithAi(it) },
                                     modifier = Modifier.width(340.dp)
                                 )
                             }
@@ -298,6 +350,8 @@ fun FocusTodoAppRoot(
                                     onDeleteTag = { viewModel.deleteTag(it) },
                                     onOpenCalendar = { viewModel.setShowCalendar(true) },
                                     onOpenTomatoAi = { viewModel.setShowTomatoAi(true) },
+                                    onOpenAvatarPicker = { viewModel.setShowAvatarPicker(true) },
+                                    onDismissGreetingBanner = { viewModel.dismissGreetingBannerToday() },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             } else {
@@ -320,7 +374,15 @@ fun FocusTodoAppRoot(
                                     },
                                     onToggleTaskCompleted = { viewModel.toggleTaskCompleted(it) },
                                     onInspectTask = { viewModel.openTaskInspector(it) },
-                                    onStartFocusForTask = { viewModel.startFocusForTask(it, openFullScreen = true) }
+                                    onStartFocusForTask = { viewModel.startFocusForTask(it, openFullScreen = true) },
+                                    onDeleteTaskWithUndo = { viewModel.deleteTaskWithUndo(it) },
+                                    onCycleTaskPriority = { viewModel.cycleTaskPriority(it) },
+                                    onBreakDownTaskWithAi = { viewModel.breakDownTaskWithAi(it) },
+                                    onPostponeTaskToTomorrow = { viewModel.postponeTaskToTomorrow(it) },
+                                    onDuplicateTask = { viewModel.duplicateTask(it) },
+                                    onQuickFocus25Min = { viewModel.startQuickFocus25Min() },
+                                    onOpenTomatoAi = { viewModel.setShowTomatoAi(true) },
+                                    onShortcutUsed = { viewModel.markShortcutUsed(it) }
                                 )
                             }
 
@@ -362,6 +424,7 @@ fun FocusTodoAppRoot(
                                     onDeleteSubtask = { viewModel.deleteSubtask(task.id, it) },
                                     onStartFocus = { viewModel.startFocusForTask(task.id, openFullScreen = true) },
                                     onDeleteTask = { viewModel.deleteTask(task.id) },
+                                    onBreakDownWithAi = { viewModel.breakDownTaskWithAi(it) },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -414,7 +477,8 @@ fun FocusTodoAppRoot(
                         onSetWhiteNoise = { viewModel.setWhiteNoise(it) },
                         onSetWhiteNoiseVolume = { viewModel.setWhiteNoiseVolume(it) },
                         onOpenStrictBlockerSetup = { viewModel.setShowStrictBlockerSetup(true) },
-                        onDismissStatusBanner = { viewModel.clearStatusBanner() }
+                        onDismissStatusBanner = { viewModel.clearStatusBanner() },
+                        onAdjustTimeSeconds = { viewModel.adjustTimerSeconds(it) }
                     )
                 }
 
@@ -490,7 +554,13 @@ fun FocusTodoAppRoot(
                         onStartGoogleSignIn = { act, onFallback -> viewModel.startGoogleSignIn(act, onFallback) },
                         onLegacyGoogleSignInResult = { data -> viewModel.handleLegacyGoogleSignInResult(data) },
                         onSyncCloudNow = { viewModel.triggerFullCloudSync(isManual = true) },
-                        onSignOutCloud = { viewModel.signOutFromCloud() }
+                        onSignOutCloud = { viewModel.signOutFromCloud() },
+                        onUpdateUserProfile = { viewModel.updateUserProfile(it) },
+                        onOpenAvatarPicker = { viewModel.setShowAvatarPicker(true) },
+                        onOpenStrictBlockerSetup = { viewModel.setShowStrictBlockerSetup(true) },
+                        onOpenMascotDebugPanel = { viewModel.setShowMascotDebugPanel(true) },
+                        isFloatingMascotEnabled = uiState.isFloatingMascotEnabled,
+                        onToggleFloatingMascot = { viewModel.setFloatingMascotEnabled(it) }
                     )
                 }
 
@@ -532,8 +602,15 @@ fun FocusTodoAppRoot(
                     )
                 }
 
-                // Global Living Tomato Mascot Overlay (Non-blocking, keyboard & modal aware)
-                val isAnyModalOpen = uiState.showFullScreenTimer ||
+                // Global Living Tomato Mascot Overlay (Single Tomato Rule: hide whenever any contextual tomato is visible)
+                val hasContextualTomatoVisible = !uiState.isFloatingMascotEnabled ||
+                    uiState.selectedTaskId != null ||
+                    uiState.activeTomatoTakeover != null ||
+                    ((isExpanded || uiState.showHomeScreenOnCompact) && !uiState.isGreetingBannerDismissedToday) ||
+                    (!uiState.showHomeScreenOnCompact && uiState.data.tasks.isEmpty())
+
+                val isAnyModalOpen = hasContextualTomatoVisible ||
+                    uiState.showFullScreenTimer ||
                     uiState.showStrictBlockerSetup ||
                     uiState.showSettings ||
                     uiState.showReports ||
@@ -542,6 +619,7 @@ fun FocusTodoAppRoot(
                     uiState.showTomatoAi ||
                     uiState.showBackgroundPermissionsModal ||
                     uiState.showMascotDebugPanel ||
+                    uiState.showAvatarPicker ||
                     uiState.pendingAutoRestorePrompt != null
 
                 LivingTomatoOverlay(
@@ -554,6 +632,66 @@ fun FocusTodoAppRoot(
                     onDismissBubble = { viewModel.dismissLivingTomatoBubble() },
                     onContextBlockedChanged = { blocked -> viewModel.setMascotContextBlocked(blocked) }
                 )
+
+                // 4-Category Avatar Picker Dialog
+                if (uiState.showAvatarPicker) {
+                    AvatarPickerDialog(
+                        currentAvatar = uiState.userProfile.avatarEmoji,
+                        language = settings.language,
+                        onSelectAvatar = { emoji ->
+                            viewModel.updateUserProfile { it.copy(avatarEmoji = emoji) }
+                        },
+                        onDismiss = { viewModel.setShowAvatarPicker(false) }
+                    )
+                }
+
+                // Living Pomodoro Complete / Break / Abort Takeover Modal
+                val takeoverEvent = uiState.activeTomatoTakeover
+                if (takeoverEvent != null) {
+                    TomatoTakeoverModal(
+                        event = takeoverEvent,
+                        language = settings.language,
+                        onStartBreak = { viewModel.takeoverStartBreak() },
+                        onAddFiveMinutes = { viewModel.takeoverAddFiveMinutes() },
+                        onReturnToFocus = { viewModel.takeoverReturnToFocus() },
+                        onOpenTomatoAi = {
+                            viewModel.dismissTomatoTakeover()
+                            viewModel.setShowTomatoAi(true)
+                        },
+                        onDismiss = { viewModel.dismissTomatoTakeover() }
+                    )
+                }
+
+                // 4-second Undo Snackbar for Swipe-Left / Context-Menu Delete
+                val undoMsg = uiState.undoSnackbarMessage
+                if (undoMsg != null) {
+                    LaunchedEffect(uiState.undoSnackbarId) {
+                        delay(4000L)
+                        viewModel.clearUndoSnackbar()
+                    }
+                    Snackbar(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 84.dp),
+                        containerColor = DarkSurface,
+                        contentColor = DarkTextPrimary,
+                        action = {
+                            TextButton(onClick = { viewModel.undoLastDeletedTask() }) {
+                                Text(
+                                    text = when (settings.language) {
+                                        AppLanguage.AR -> "تراجع"
+                                        AppLanguage.FR -> "Annuler"
+                                        AppLanguage.EN -> "Undo"
+                                    },
+                                    color = CoralPrimary
+                                )
+                            }
+                        }
+                    ) {
+                        Text(text = undoMsg)
+                    }
+                }
 
                 // Living Tomato Mascot Debug Panel (12 test buttons)
                 AnimatedVisibility(

@@ -96,6 +96,8 @@ import com.example.model.AppBackupState
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.ManualBackupExportSummary
+import com.example.model.TomatoTone
+import com.example.model.UserProfile
 import com.example.notifications.FocusNotificationManager
 import com.example.notifications.SystemPermissionsHelper
 import com.example.ui.theme.CoralPrimary
@@ -132,7 +134,13 @@ fun SettingsDialog(
     onStartGoogleSignIn: (Activity, (Intent) -> Unit) -> Unit = { _, _ -> },
     onLegacyGoogleSignInResult: (Intent?) -> Unit = {},
     onSyncCloudNow: () -> Unit = {},
-    onSignOutCloud: () -> Unit = {}
+    onSignOutCloud: () -> Unit = {},
+    onUpdateUserProfile: ((UserProfile) -> UserProfile) -> Unit = {},
+    onOpenAvatarPicker: () -> Unit = {},
+    onOpenStrictBlockerSetup: () -> Unit = {},
+    onOpenMascotDebugPanel: () -> Unit = {},
+    isFloatingMascotEnabled: Boolean = true,
+    onToggleFloatingMascot: (Boolean) -> Unit = {}
 ) {
     BackHandler { onDismiss() }
 
@@ -997,8 +1005,12 @@ fun SettingsDialog(
                                         color = DarkTextPrimary,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        listOf(AppLanguage.AR to s.arabicLang, AppLanguage.EN to s.englishLang).forEach { (lang, lbl) ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        listOf(
+                                            AppLanguage.AR to s.arabicLang,
+                                            AppLanguage.EN to s.englishLang,
+                                            AppLanguage.FR to "Français"
+                                        ).forEach { (lang, lbl) ->
                                             val active = settings.language == lang
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
@@ -1011,7 +1023,7 @@ fun SettingsDialog(
                                                     text = lbl,
                                                     fontSize = 12.sp,
                                                     color = if (active) Color.White else DarkTextPrimary,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                                 )
                                             }
                                         }
@@ -1055,10 +1067,161 @@ fun SettingsDialog(
 
                         HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
 
+                        // درع التركيز (Focus Shield)
+                        SettingsChevronRow(
+                            title = when (settings.language) {
+                                AppLanguage.AR -> "درع التركيز (Focus Shield)"
+                                AppLanguage.FR -> "Bouclier de concentration (Focus Shield)"
+                                AppLanguage.EN -> "Focus Shield (Strict App Blocker)"
+                            },
+                            onClick = onOpenStrictBlockerSetup
+                        )
+
+                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+
                         // دليل المستخدم (User Guide)
                         SettingsChevronRow(
                             title = if (isArabic) "دليل المستخدم" else "User Guide",
                             onClick = { showUserGuideDialog = true }
+                        )
+                    }
+                }
+
+                // Group 3.5: مساعد Tomato AI والشخصية & الملف الشخصي
+                item {
+                    val userProfile = uiState.userProfile
+                    GroupedSettingsCard {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenAvatarPicker() }
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(DarkSurfaceVariant)
+                                    .border(1.5.dp, CoralPrimary, CircleShape)
+                            ) {
+                                Text(text = userProfile.avatarEmoji.ifBlank { "🍅" }, fontSize = 19.sp)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = userProfile.name.ifBlank {
+                                        when (settings.language) {
+                                            AppLanguage.AR -> "الملف الشخصي"
+                                            AppLanguage.FR -> "Profil utilisateur"
+                                            AppLanguage.EN -> "User Profile"
+                                        }
+                                    },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DarkTextPrimary
+                                )
+                                Text(
+                                    text = when (settings.language) {
+                                        AppLanguage.AR -> "اضغط لتغيير الصورة الرمزية"
+                                        AppLanguage.FR -> "Toucher pour changer d'avatar"
+                                        AppLanguage.EN -> "Tap to change avatar"
+                                    },
+                                    fontSize = 12.sp,
+                                    color = DarkTextSecondary
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+
+                        // Tone Switcher (لطيف ومحفز vs صارم وساخر)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when (settings.language) {
+                                    AppLanguage.AR -> "أسلوب Tomato AI"
+                                    AppLanguage.FR -> "Ton de Tomato AI"
+                                    AppLanguage.EN -> "Tomato AI Tone"
+                                },
+                                fontSize = 14.sp,
+                                color = DarkTextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val isFriendly = userProfile.tone == TomatoTone.FRIENDLY
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isFriendly) CoralPrimary else DarkSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onUpdateUserProfile { it.copy(tone = TomatoTone.FRIENDLY) }
+                                        }
+                                ) {
+                                    Text(
+                                        text = when (settings.language) {
+                                            AppLanguage.AR -> "لطيف ومحفز"
+                                            AppLanguage.FR -> "Doux"
+                                            AppLanguage.EN -> "Friendly"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (isFriendly) Color.White else DarkTextPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (!isFriendly) CoralPrimary else DarkSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onUpdateUserProfile { it.copy(tone = TomatoTone.STRICT) }
+                                        }
+                                ) {
+                                    Text(
+                                        text = when (settings.language) {
+                                            AppLanguage.AR -> "صارم وساخر"
+                                            AppLanguage.FR -> "Strict"
+                                            AppLanguage.EN -> "Strict"
+                                        },
+                                        fontSize = 11.sp,
+                                        color = if (!isFriendly) Color.White else DarkTextPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+
+                        // Floating Mascot Toggle
+                        SettingsSwitchRow(
+                            label = when (settings.language) {
+                                AppLanguage.AR -> "إظهار الطماطم العائمة"
+                                AppLanguage.FR -> "Afficher la tomate flottante"
+                                AppLanguage.EN -> "Show Floating Tomato Mascot"
+                            },
+                            checked = isFloatingMascotEnabled,
+                            onCheckedChange = onToggleFloatingMascot,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                        )
+
+                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+
+                        // Debug Panel Link
+                        SettingsChevronRow(
+                            title = when (settings.language) {
+                                AppLanguage.AR -> "لوحة اختبار تعابير Tomato"
+                                AppLanguage.FR -> "Panneau de test Tomato"
+                                AppLanguage.EN -> "Tomato Mascot Debug Panel"
+                            },
+                            onClick = onOpenMascotDebugPanel
                         )
                     }
                 }
@@ -1086,6 +1249,24 @@ fun SettingsDialog(
                                 color = DarkTextSecondary
                             )
                         }
+                    }
+                }
+
+                // Footer: TOFO — BY ZOHAYR
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "TOFO — BY ZOHAYR",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.5.sp,
+                            color = DarkTextSecondary.copy(alpha = 0.7f)
+                        )
                     }
                 }
             }

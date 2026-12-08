@@ -28,7 +28,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import com.example.data.UserProfileManager
+import com.example.mascot.LivingTomatoCanvas
+import com.example.mascot.TomatoState
+import com.example.ui.theme.DarkOutline
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
@@ -129,6 +136,8 @@ fun SidebarPanel(
     onDeleteTag: (String) -> Unit,
     onOpenCalendar: (() -> Unit)? = null,
     onOpenTomatoAi: () -> Unit = {},
+    onOpenAvatarPicker: () -> Unit = {},
+    onDismissGreetingBanner: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showAddFolderDialog by remember { mutableStateOf(false) }
@@ -155,80 +164,65 @@ fun SidebarPanel(
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Top Bar (RTL):
-        // Right side (Start in RTL): circular avatar (40dp) with small emerald status dot next to "النسخ الاحتياطي المحلي مفعل"
-        // Left side (End in RTL): minimal monochrome outline icons (22dp, #9E9EA9) for AI, Statistics, Forest, and Settings
+        // Minimalist Top Profile Header: Avatar / Emoji (red accent ring + edit icon) & Name ONLY
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val profile = uiState.userProfile
+            val displayName = profile.name.ifBlank {
+                uiState.cloudSync.user?.displayName?.takeIf { it.isNotBlank() } ?: "TOFO"
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onOpenSettings)
+                    .clickable(onClick = onOpenAvatarPicker)
                     .padding(vertical = 4.dp)
             ) {
                 Box(contentAlignment = Alignment.BottomEnd) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+                            .background(DarkSurfaceVariant)
+                            .border(2.dp, CoralPrimary, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null,
-                            tint = topIconTint,
-                            modifier = Modifier.size(22.dp)
+                        Text(
+                            text = profile.avatarEmoji.ifBlank { "🍅" },
+                            fontSize = 21.sp
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(11.dp)
+                            .size(16.dp)
                             .clip(CircleShape)
-                            .background(ForestEmerald)
-                            .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape)
-                    )
-                }
-
-                Column {
-                    Text(
-                        text = if (isArabic) "النسخ الاحتياطي المحلي مفعل" else s.localSyncReady,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = primaryTextColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (uiState.cloudSync.isSignedIn) {
-                        val cloudUser = uiState.cloudSync.user
-                        val accountLabel = cloudUser?.displayName ?: cloudUser?.email ?: ""
-                        val cloudSub = when (uiState.cloudSync.status) {
-                            CloudSyncStatus.SYNCING -> if (isArabic) "☁️ جارٍ المزامنة السحابية..." else "☁️ Syncing with cloud..."
-                            CloudSyncStatus.OFFLINE_PENDING -> if (isArabic) "☁️ محفوظ محلياً (بانتظار الشبكة)" else "☁️ Saved locally (offline)"
-                            CloudSyncStatus.ERROR -> if (isArabic) "☁️ تعذرت المزامنة مؤقتاً" else "☁️ Sync paused"
-                            else -> if (isArabic) {
-                                if (accountLabel.isNotBlank()) "☁️ متزامن: $accountLabel" else "☁️ المزامنة السحابية مفعلة"
-                            } else {
-                                if (accountLabel.isNotBlank()) "☁️ Synced: $accountLabel" else "☁️ Cloud sync active"
-                            }
-                        }
-                        Text(
-                            text = cloudSub,
-                            fontSize = 11.sp,
-                            color = secondaryTextColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            .background(CoralPrimary)
+                            .border(1.5.dp, MaterialTheme.colorScheme.background, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Avatar",
+                            tint = Color.White,
+                            modifier = Modifier.size(9.dp)
                         )
                     }
                 }
+
+                Text(
+                    text = displayName,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryTextColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Row(
@@ -332,6 +326,93 @@ fun SidebarPanel(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+
+        // Dynamic Home Greeting Banner (Living Tomato Host)
+        if (!uiState.isGreetingBannerDismissedToday) {
+            val todayPendingCount = remember(data.tasks, today) {
+                data.tasks.count { !it.isCompleted && (it.dueDateEpochDay == today || (it.dueDateEpochDay == null && !it.isSomeday)) }
+            }
+            val streak = data.forestState.currentDailyStreak
+            val profileName = uiState.userProfile.name.ifBlank {
+                uiState.cloudSync.user?.displayName?.takeIf { it.isNotBlank() }.orEmpty()
+            }
+            val greetingTitle = UserProfileManager.getTimeOfDayGreeting(profileName, data.settings.language)
+            val greetingSub = when (data.settings.language) {
+                AppLanguage.AR -> when {
+                    todayPendingCount > 0 && streak > 0 -> "لديك $todayPendingCount مهام متبقية اليوم وسلسلة $streak أيام متواصلة!"
+                    todayPendingCount > 0 -> "لديك $todayPendingCount مهام بانتظارك اليوم، لننجزها معاً!"
+                    streak > 0 -> "يوم خالٍ من المهام المتراكمة وسلسلة $streak أيام رائعة!"
+                    else -> "يومك جاهز للتخطيط — أضف مهمتك الأولى ولننطلق!"
+                }
+                AppLanguage.FR -> when {
+                    todayPendingCount > 0 && streak > 0 -> "$todayPendingCount tâches aujourd'hui et une série de $streak jours !"
+                    todayPendingCount > 0 -> "$todayPendingCount tâches vous attendent aujourd'hui, allons-y !"
+                    streak > 0 -> "Aucune tâche en attente et une belle série de $streak jours !"
+                    else -> "Prêt à planifier votre journée — ajoutez votre première tâche !"
+                }
+                AppLanguage.EN -> when {
+                    todayPendingCount > 0 && streak > 0 -> "$todayPendingCount tasks left today and a $streak-day streak going!"
+                    todayPendingCount > 0 -> "$todayPendingCount tasks waiting today—let's knock them out!"
+                    streak > 0 -> "Clear schedule and a $streak-day streak—keep shining!"
+                    else -> "Fresh slate today—add your first task and let's focus!"
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DarkSurface,
+                border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .clickable(onClick = onOpenTomatoAi)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LivingTomatoCanvas(
+                        state = TomatoState.PEEK_EDGE,
+                        size = 46.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = greetingTitle,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = primaryTextColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = greetingSub,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = secondaryTextColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismissGreetingBanner,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss",
+                            tint = secondaryTextColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         // Vertical Category List (14dp row padding)
         HomeSmartListOrder.forEach { smartType ->

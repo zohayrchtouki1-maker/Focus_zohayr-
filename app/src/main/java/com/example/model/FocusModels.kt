@@ -3,7 +3,24 @@ package com.example.model
 import com.squareup.moshi.JsonClass
 import java.util.UUID
 
-enum class AppLanguage { AR, EN }
+enum class AppLanguage { AR, EN, FR }
+
+enum class TomatoTone {
+    FRIENDLY,
+    STRICT
+}
+
+@JsonClass(generateAdapter = true)
+data class UserProfile(
+    val name: String = "",
+    val avatarEmoji: String = "🍅",
+    val role: String = "",
+    val field: String = "",
+    val peakTime: String = "",
+    val goal: String = "",
+    val tone: TomatoTone = TomatoTone.FRIENDLY,
+    val hasCompletedOnboarding: Boolean = false
+)
 
 enum class SmartListType {
     TODAY,

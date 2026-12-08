@@ -73,7 +73,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import com.example.mascot.LivingTomatoCanvas
+import com.example.mascot.TomatoState
+import com.example.model.AppLanguage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -278,8 +283,10 @@ fun FullScreenTimerOverlay(
     onSetWhiteNoise: (WhiteNoiseType) -> Unit,
     onSetWhiteNoiseVolume: (Float) -> Unit,
     onOpenStrictBlockerSetup: () -> Unit = {},
-    onDismissStatusBanner: () -> Unit = {}
+    onDismissStatusBanner: () -> Unit = {},
+    onAdjustTimeSeconds: (Int) -> Unit = {}
 ) {
+    val haptics = LocalHapticFeedback.current
     val timer = uiState.timer
     val settings = uiState.data.settings
     val activeTask = uiState.data.tasks.find { it.id == timer.activeTaskId }
@@ -545,12 +552,89 @@ fun FullScreenTimerOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Large Circular Progress Ring
+            // Active Timer Co-Pilot (Living Tomato)
+            val isPausedOrCancelling = (!timer.isRunning && timer.hasStarted) || showStrictExitWarning
+            val copilotState = when {
+                isPausedOrCancelling -> TomatoState.FURIOUS_SHAKE
+                timer.isRunning && timer.phase == TimerPhase.FOCUS -> TomatoState.DEEP_FOCUS
+                timer.isRunning -> TomatoState.SLEEPY_DOZE
+                else -> TomatoState.IDLE_BREATHE
+            }
+            val copilotLine = when {
+                isPausedOrCancelling -> when (settings.language) {
+                    AppLanguage.AR -> "هل ستتوقف الآن؟ لم يتبقَّ سوى القليل!"
+                    AppLanguage.FR -> "Arrêter maintenant ? Il ne reste plus grand-chose !"
+                    AppLanguage.EN -> "Stopping now? There's only a little bit left!"
+                }
+                timer.isRunning && timer.phase == TimerPhase.FOCUS -> when (settings.language) {
+                    AppLanguage.AR -> "تركيز عميق... أنا أراقب الوقت معك 🎯"
+                    AppLanguage.FR -> "Concentration profonde... je veille sur le temps 🎯"
+                    AppLanguage.EN -> "Deep focus mode... I've got my eyes on the clock 🎯"
+                }
+                timer.isRunning -> when (settings.language) {
+                    AppLanguage.AR -> "استراحة هانئة، جدّد طاقتك 🌿"
+                    AppLanguage.FR -> "Bonne pause, rechargez votre énergie 🌿"
+                    AppLanguage.EN -> "Rest easy, recharge your energy 🌿"
+                }
+                else -> when (settings.language) {
+                    AppLanguage.AR -> "اضغط على الدائرة للبدء متى كنت مستعداً 🍅"
+                    AppLanguage.FR -> "Touchez le cercle pour démarrer quand vous êtes prêt 🍅"
+                    AppLanguage.EN -> "Tap the circle to start whenever you're ready 🍅"
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+            ) {
+                LivingTomatoCanvas(
+                    state = copilotState,
+                    transitionId = copilotState.ordinal.toLong(),
+                    size = 56.dp
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFF1C1C21),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isPausedOrCancelling) CoralPrimary.copy(alpha = 0.65f) else Color(0xFF2A2A32)
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = copilotLine,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Large Circular Progress Ring (Tap to Play/Pause)
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(270.dp)
+                modifier = Modifier
+                    .size(258.dp)
+                    .clip(CircleShape)
+                    .clickable {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (timer.isRunning) {
+                            if (!(timer.strictMode && timer.phase == TimerPhase.FOCUS)) {
+                                onPause()
+                            }
+                        } else {
+                            onStartOrResume()
+                        }
+                    }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokeWidth = 10.dp.toPx()
@@ -596,7 +680,56 @@ fun FullScreenTimerOverlay(
                 }
             }
 
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (!isStopwatch) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = Color(0xFF1C1C21),
+                        border = BorderStroke(1.dp, Color(0xFF2E2E36)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAdjustTimeSeconds(-5 * 60)
+                            }
+                    ) {
+                        Text(
+                            text = if (settings.language == AppLanguage.AR) "-5 د" else "-5m",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = Color(0xFF1C1C21),
+                        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onAdjustTimeSeconds(5 * 60)
+                            }
+                    ) {
+                        Text(
+                            text = if (settings.language == AppLanguage.AR) "+5 د" else "+5m",
+                            color = CoralPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
+                Spacer(modifier = Modifier.height(26.dp))
+            }
 
             // Action Controls
             Row(

@@ -47,6 +47,21 @@ import kotlin.random.Random
  * body, eyes, pupils, eyebrows, mouth, hands/arms, feet, and green leafy stem.
  */
 @Composable
+fun LivingTomatoCanvas(
+    state: TomatoState,
+    transitionId: Long = 0L,
+    size: Dp = 76.dp,
+    modifier: Modifier = Modifier
+) {
+    LivingTomatoEngine(
+        state = state,
+        transitionId = transitionId,
+        size = size,
+        modifier = modifier
+    )
+}
+
+@Composable
 fun LivingTomatoEngine(
     state: TomatoState,
     transitionId: Long = 0L,

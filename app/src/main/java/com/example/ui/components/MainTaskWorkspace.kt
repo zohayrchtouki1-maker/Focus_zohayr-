@@ -5,6 +5,23 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.mascot.LivingTomatoCanvas
+import com.example.mascot.PowerShortcut
+import com.example.mascot.TomatoState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,10 +157,22 @@ fun MainTaskWorkspace(
     onToggleTaskCompleted: (String) -> Unit,
     onInspectTask: (String) -> Unit,
     onStartFocusForTask: (String) -> Unit,
+    onDeleteTaskWithUndo: (String) -> Unit = {},
+    onCycleTaskPriority: (String) -> Unit = {},
+    onBreakDownTaskWithAi: (String) -> Unit = {},
+    onPostponeTaskToTomorrow: (String) -> Unit = {},
+    onDuplicateTask: (String) -> Unit = {},
+    onQuickFocus25Min: () -> Unit = {},
+    onOpenTomatoAi: () -> Unit = {},
+    onShortcutUsed: (PowerShortcut) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isArabic = uiState.data.settings.language == AppLanguage.AR
+    val language = uiState.data.settings.language
     val isDark = uiState.data.settings.darkTheme
+    val haptics = LocalHapticFeedback.current
+    var contextMenuTask by remember { mutableStateOf<TaskItem?>(null) }
+    var showFabSpeedDial by remember { mutableStateOf(false) }
     val today = remember { DateUtils.todayEpochDay() }
     val (activeTasks, completedTasks) = remember(
         uiState.data.tasks,
@@ -231,8 +260,9 @@ fun MainTaskWorkspace(
     val cardBorderColor = if (isDark) DarkOutline else MaterialTheme.colorScheme.outline
     val pillSurfaceColor = if (isDark) DarkSurfaceVariant else MaterialTheme.colorScheme.surfaceVariant
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .statusBarsPadding()
@@ -683,45 +713,122 @@ fun MainTaskWorkspace(
                 }
             }
 
-            // Active Task Rows
+            // Active Task Rows (Swipe Right = Complete, Swipe Left = Delete + Undo)
             items(activeTasks, key = { it.id }) { task ->
-                TaskRowCard(
-                    task = task,
-                    project = uiState.data.projects.find { it.id == task.projectId },
-                    tags = uiState.data.tags.filter { task.tagIds.contains(it.id) },
-                    isSelectedForInspect = uiState.selectedTaskId == task.id,
-                    isActiveFocusTask = uiState.timer.activeTaskId == task.id && uiState.timer.isRunning,
-                    hasUnreadAlert = uiState.unreadBadges.unreadTaskIds.contains(task.id),
-                    isArabic = isArabic,
-                    isDark = isDark,
-                    s = s,
-                    onToggleComplete = { onToggleTaskCompleted(task.id) },
-                    onClickInspect = { onInspectTask(task.id) },
-                    onClickPlay = { onStartFocusForTask(task.id) }
+                val dismissState = rememberSwipeToDismissBoxState(
+                    confirmValueChange = { value ->
+                        when (value) {
+                            SwipeToDismissBoxValue.StartToEnd -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onShortcutUsed(PowerShortcut.SWIPE_COMPLETE)
+                                onToggleTaskCompleted(task.id)
+                                true
+                            }
+                            SwipeToDismissBoxValue.EndToStart -> {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onShortcutUsed(PowerShortcut.SWIPE_DELETE)
+                                onDeleteTaskWithUndo(task.id)
+                                true
+                            }
+                            SwipeToDismissBoxValue.Settled -> false
+                        }
+                    }
                 )
+                SwipeToDismissBox(
+                    state = dismissState,
+                    backgroundContent = {
+                        val dir = dismissState.dismissDirection
+                        val bgColor = when (dir) {
+                            SwipeToDismissBoxValue.StartToEnd -> ForestEmerald.copy(alpha = 0.22f)
+                            SwipeToDismissBoxValue.EndToStart -> CoralPrimary.copy(alpha = 0.25f)
+                            else -> Color.Transparent
+                        }
+                        val align = when (dir) {
+                            SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                            SwipeToDismissBoxValue.EndToStart -> Alignment.CenterEnd
+                            else -> Alignment.Center
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(bgColor)
+                                .padding(horizontal = 18.dp),
+                            contentAlignment = align
+                        ) {
+                            if (dir == SwipeToDismissBoxValue.StartToEnd) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = s.completeTask,
+                                    tint = ForestEmerald
+                                )
+                            } else if (dir == SwipeToDismissBoxValue.EndToStart) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = s.deleteTask,
+                                    tint = CoralPrimary
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    TaskRowCard(
+                        task = task,
+                        project = uiState.data.projects.find { it.id == task.projectId },
+                        tags = uiState.data.tags.filter { task.tagIds.contains(it.id) },
+                        isSelectedForInspect = uiState.selectedTaskId == task.id,
+                        isActiveFocusTask = uiState.timer.activeTaskId == task.id && uiState.timer.isRunning,
+                        hasUnreadAlert = uiState.unreadBadges.unreadTaskIds.contains(task.id),
+                        isArabic = isArabic,
+                        isDark = isDark,
+                        s = s,
+                        onToggleComplete = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onToggleTaskCompleted(task.id)
+                        },
+                        onClickInspect = { onInspectTask(task.id) },
+                        onDoubleClickPlay = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onShortcutUsed(PowerShortcut.DOUBLE_TAP_TASK)
+                            onStartFocusForTask(task.id)
+                        },
+                        onLongClickMenu = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onShortcutUsed(PowerShortcut.LONG_PRESS_TASK)
+                            contextMenuTask = task
+                        },
+                        onClickPlay = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onStartFocusForTask(task.id)
+                        }
+                    )
+                }
             }
 
-            // Empty State when no tasks at all
+            // Empty State when no tasks at all (Living Tomato Host)
             if (activeTasks.isEmpty() && completedTasks.isEmpty()) {
                 item {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 36.dp)
+                            .padding(vertical = 28.dp, horizontal = 16.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircleOutline,
-                            contentDescription = null,
-                            tint = secondaryTextColor.copy(alpha = 0.45f),
-                            modifier = Modifier.size(44.dp)
+                        LivingTomatoCanvas(
+                            state = TomatoState.PEEK_EDGE,
+                            size = 86.dp
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = s.emptyTasksTitle,
-                            fontSize = 15.sp,
+                            text = when (language) {
+                                AppLanguage.AR -> "القائمة فارغة تماماً! أضف مهمة لنبدأ الإنجاز معاً 🍅"
+                                AppLanguage.FR -> "Votre liste est vide ! Ajoutez une tâche pour commencer ensemble 🍅"
+                                AppLanguage.EN -> "All clear here! Add a task above and let's get rolling 🍅"
+                            },
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
-                            color = secondaryTextColor
+                            color = secondaryTextColor,
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
@@ -812,6 +919,279 @@ fun MainTaskWorkspace(
             }
         )
     }
+
+    // FAB (+) with Long-Press Mini Speed-Dial
+    Column(
+        horizontalAlignment = Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = 18.dp, bottom = 92.dp)
+    ) {
+        AnimatedVisibility(visible = showFabSpeedDial) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.Start
+            ) {
+                FabSpeedDialItem(
+                    icon = Icons.Default.Timer,
+                    label = when (language) {
+                        AppLanguage.AR -> "جلسة سريعة (25 دقيقة)"
+                        AppLanguage.FR -> "Session rapide (25 min)"
+                        AppLanguage.EN -> "Quick Focus (25m)"
+                    },
+                    tint = CoralPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showFabSpeedDial = false
+                        onQuickFocus25Min()
+                    }
+                )
+                FabSpeedDialItem(
+                    icon = Icons.Default.AutoAwesome,
+                    label = when (language) {
+                        AppLanguage.AR -> "اسأل Tomato AI"
+                        AppLanguage.FR -> "Demander à Tomato AI"
+                        AppLanguage.EN -> "Ask Tomato AI"
+                    },
+                    tint = ForestEmerald,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showFabSpeedDial = false
+                        onOpenTomatoAi()
+                    }
+                )
+                FabSpeedDialItem(
+                    icon = Icons.Default.Add,
+                    label = when (language) {
+                        AppLanguage.AR -> "مهمة سريعة"
+                        AppLanguage.FR -> "Tâche rapide"
+                        AppLanguage.EN -> "Quick Task"
+                    },
+                    tint = DarkTextPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        showFabSpeedDial = false
+                        if (quickTitle.isNotBlank()) {
+                            submitQuickTask()
+                        } else {
+                            quickInputFocused = true
+                        }
+                    }
+                )
+            }
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = CoralPrimary,
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (showFabSpeedDial) {
+                            showFabSpeedDial = false
+                        } else if (quickTitle.isNotBlank()) {
+                            submitQuickTask()
+                        } else {
+                            quickInputFocused = true
+                        }
+                    },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onShortcutUsed(PowerShortcut.LONG_PRESS_FAB)
+                        showFabSpeedDial = !showFabSpeedDial
+                    }
+                )
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = s.add,
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+        }
+    }
+
+    // Long-Press Task Context Menu Sheet
+    contextMenuTask?.let { menuTask ->
+        ModalBottomSheet(
+            onDismissRequest = { contextMenuTask = null },
+            containerColor = DarkSurface,
+            contentColor = DarkTextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = menuTask.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = DarkTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+                TaskContextActionRow(
+                    icon = Icons.Default.PlayArrow,
+                    label = when (language) {
+                        AppLanguage.AR -> "بدء جلسة تركيز الآن"
+                        AppLanguage.FR -> "Démarrer la concentration"
+                        AppLanguage.EN -> "Start Focus Now"
+                    },
+                    tint = CoralPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        contextMenuTask = null
+                        onStartFocusForTask(menuTask.id)
+                    }
+                )
+                TaskContextActionRow(
+                    icon = Icons.Default.Edit,
+                    label = when (language) {
+                        AppLanguage.AR -> "تعديل"
+                        AppLanguage.FR -> "Modifier"
+                        AppLanguage.EN -> "Edit"
+                    },
+                    tint = DarkTextPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        contextMenuTask = null
+                        onInspectTask(menuTask.id)
+                    }
+                )
+                TaskContextActionRow(
+                    icon = Icons.Default.Flag,
+                    label = when (language) {
+                        AppLanguage.AR -> "تغيير الأولوية (${menuTask.priority.label(s)})"
+                        AppLanguage.FR -> "Changer la priorité (${menuTask.priority.label(s)})"
+                        AppLanguage.EN -> "Cycle Priority (${menuTask.priority.label(s)})"
+                    },
+                    tint = CatTomorrowOrange,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        contextMenuTask = null
+                        onCycleTaskPriority(menuTask.id)
+                    }
+                )
+                TaskContextActionRow(
+                    icon = Icons.Default.AutoAwesome,
+                    label = when (language) {
+                        AppLanguage.AR -> "تقسيم بـ Tomato AI"
+                        AppLanguage.FR -> "Diviser avec Tomato AI"
+                        AppLanguage.EN -> "Split with Tomato AI"
+                    },
+                    tint = ForestEmerald,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        contextMenuTask = null
+                        onBreakDownTaskWithAi(menuTask.id)
+                    }
+                )
+                TaskContextActionRow(
+                    icon = Icons.Default.Event,
+                    label = when (language) {
+                        AppLanguage.AR -> "تأجيل للغد"
+                        AppLanguage.FR -> "Reporter à demain"
+                        AppLanguage.EN -> "Postpone to Tomorrow"
+                    },
+                    tint = DarkTextPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        contextMenuTask = null
+                        onPostponeTaskToTomorrow(menuTask.id)
+                    }
+                )
+                TaskContextActionRow(
+                    icon = Icons.Default.ContentCopy,
+                    label = when (language) {
+                        AppLanguage.AR -> "تكرار المهمة"
+                        AppLanguage.FR -> "Dupliquer la tâche"
+                        AppLanguage.EN -> "Duplicate Task"
+                    },
+                    tint = DarkTextPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        contextMenuTask = null
+                        onDuplicateTask(menuTask.id)
+                    }
+                )
+                HorizontalDivider(color = DarkOutline, modifier = Modifier.padding(vertical = 4.dp))
+                TaskContextActionRow(
+                    icon = Icons.Default.Delete,
+                    label = when (language) {
+                        AppLanguage.AR -> "حذف"
+                        AppLanguage.FR -> "Supprimer"
+                        AppLanguage.EN -> "Delete"
+                    },
+                    tint = CoralPrimary,
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        contextMenuTask = null
+                        onDeleteTaskWithUndo(menuTask.id)
+                    }
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+    }
+}
+
+@Composable
+private fun FabSpeedDialItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = DarkSurface,
+        border = BorderStroke(1.dp, DarkOutline),
+        shadowElevation = 4.dp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            Text(text = label, color = DarkTextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+private fun TaskContextActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp)
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Text(text = label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
 }
 
 @Composable
@@ -877,7 +1257,7 @@ private fun QuickSelectorPill(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun TaskRowCard(
     task: TaskItem,
@@ -891,7 +1271,9 @@ fun TaskRowCard(
     s: Strings,
     onToggleComplete: () -> Unit,
     onClickInspect: () -> Unit,
-    onClickPlay: () -> Unit
+    onClickPlay: () -> Unit,
+    onDoubleClickPlay: (() -> Unit)? = null,
+    onLongClickMenu: (() -> Unit)? = null
 ) {
     val cardBg = if (isDark) DarkSurface else MaterialTheme.colorScheme.surface
     val cardBorder by animateColorAsState(
@@ -921,7 +1303,11 @@ fun TaskRowCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClickInspect)
+            .combinedClickable(
+                onClick = onClickInspect,
+                onDoubleClick = onDoubleClickPlay,
+                onLongClick = onLongClickMenu
+            )
             .testTag("task_item_card_${task.id}")
     ) {
         Row(

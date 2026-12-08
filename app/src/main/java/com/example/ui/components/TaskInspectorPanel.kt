@@ -92,6 +92,8 @@ import com.example.ui.theme.DarkOutline
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.DarkTextPrimary
+import com.example.mascot.LivingTomatoCanvas
+import com.example.mascot.TomatoState
 import com.example.ui.theme.DarkTextSecondary
 import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -113,6 +115,7 @@ fun TaskInspectorPanel(
     onDeleteSubtask: (String) -> Unit,
     onStartFocus: () -> Unit,
     onDeleteTask: () -> Unit,
+    onBreakDownWithAi: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isArabic = language == AppLanguage.AR
@@ -292,6 +295,98 @@ fun TaskInspectorPanel(
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Interactive Task Creation Companion (Living Tomato Host)
+            val isHeavyTask = task.estimatedPomodoros >= 4 || task.title.trim().length >= 40
+            val isHighPriority = task.priority == TaskPriority.HIGH
+            val isQuickTask = task.title.isNotBlank() && task.estimatedPomodoros == 1
+            val companionState = when {
+                task.title.isBlank() -> TomatoState.PEEK_EDGE
+                isHeavyTask -> TomatoState.THINKING_AI
+                isHighPriority -> TomatoState.HYPED_FIRE
+                isQuickTask -> TomatoState.CELEBRATE_CLAP
+                else -> TomatoState.IDLE_BREATHE
+            }
+            val companionMessage = when {
+                task.title.isBlank() -> when (language) {
+                    AppLanguage.AR -> "ما هو هدفنا التالي؟ اكتب المهمة ودعني أساعدك."
+                    AppLanguage.FR -> "Quel est notre prochain objectif ? Écrivez la tâche !"
+                    AppLanguage.EN -> "What's our next goal? Type the task and let me help!"
+                }
+                isHeavyTask -> when (language) {
+                    AppLanguage.AR -> "هذه المهمة تبدو كبيرة! هل نُقسّمها إلى مهام أصغر؟"
+                    AppLanguage.FR -> "Cette tâche semble grande ! Voulez-vous la diviser ?"
+                    AppLanguage.EN -> "This task looks big! Should we break it into smaller steps?"
+                }
+                isHighPriority -> when (language) {
+                    AppLanguage.AR -> "مهمة ذات أولوية قصوى! سننجزها معاً بكل تركيز."
+                    AppLanguage.FR -> "Priorité maximale ! Accomplissons-la ensemble avec précision."
+                    AppLanguage.EN -> "Top priority! Let's crush it together with full focus."
+                }
+                isQuickTask -> when (language) {
+                    AppLanguage.AR -> "مهمة خفيفة، ستنهيها في جلسة واحدة!"
+                    AppLanguage.FR -> "Une tâche légère, vous la terminerez en une session !"
+                    AppLanguage.EN -> "Quick win—you'll finish this in a single session!"
+                }
+                else -> when (language) {
+                    AppLanguage.AR -> "خطة واضحة تقود إلى إنجاز سريع. اضبط التفاصيل كما يناسبك."
+                    AppLanguage.FR -> "Un plan clair mène à un succès rapide. Ajustez les détails !"
+                    AppLanguage.EN -> "A clear plan leads to fast results. Tune the details as needed!"
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cardBgColor,
+                border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    LivingTomatoCanvas(
+                        state = companionState,
+                        transitionId = companionState.ordinal.toLong(),
+                        size = 56.dp
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = companionMessage,
+                            color = primaryTextColor,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (isHeavyTask && onBreakDownWithAi != null) {
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = CoralPrimary.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.6f)),
+                                modifier = Modifier.clickable { onBreakDownWithAi(task.id) }
+                            ) {
+                                Text(
+                                    text = when (language) {
+                                        AppLanguage.AR -> "قسّمها لي ✨"
+                                        AppLanguage.FR -> "Diviser pour moi ✨"
+                                        AppLanguage.EN -> "Break it down ✨"
+                                    },
+                                    color = CoralPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Card 1 (#1C1C21, 12dp radius): Task title next to completion circle,
             // priority flag icon on left, dashed-border pill button "+ الوسوم" below title
             Surface(

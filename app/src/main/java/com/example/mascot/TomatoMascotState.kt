@@ -1,6 +1,8 @@
 package com.example.mascot
 
 import com.example.model.AppLanguage
+import com.example.model.TomatoTone
+import com.example.model.UserProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -268,20 +270,123 @@ object TomatoReactionPool {
         "Quiet mode... go make magic happen ⚡"
     )
 
-    fun pick(category: ReactionCategory, language: AppLanguage): String {
-        val isAr = language == AppLanguage.AR
-        val list = when (category) {
-            ReactionCategory.TASK_DONE -> if (isAr) taskDoneAr else taskDoneEn
-            ReactionCategory.POMODORO_DONE -> if (isAr) pomodoroDoneAr else pomodoroDoneEn
-            ReactionCategory.TIMER_ABORTED -> if (isAr) timerAbortedAr else timerAbortedEn
-            ReactionCategory.STREAK_HYPE -> if (isAr) streakHypeAr else streakHypeEn
-            ReactionCategory.POKE_TAP -> if (isAr) pokeTapAr else pokeTapEn
-            ReactionCategory.MISSED_DEADLINE -> if (isAr) missedDeadlineAr else missedDeadlineEn
-            ReactionCategory.SLEEPY_NIGHT -> if (isAr) sleepyNightAr else sleepyNightEn
-            ReactionCategory.PEEK_CURIOUS -> if (isAr) peekCuriousAr else peekCuriousEn
-            ReactionCategory.FOCUS_START -> if (isAr) focusStartAr else focusStartEn
+    private val taskDoneFr = listOf(
+        "Excellent travail ! Une tâche de moins sur la liste 🍅👏",
+        "Exécution impeccable ! Gardez ce rythme 🔥",
+        "Bravo ! Vous avancez avec une grande discipline 💪",
+        "Résultat net et précis ✨",
+        "Votre concentration est remarquable aujourd'hui 🚀"
+    )
+    private val pomodoroDoneFr = listOf(
+        "Victoire légendaire ! Vous méritez la couronne d'or 👑🍅",
+        "Session Pomodoro accomplie ! Prenez un moment pour respirer 🏆",
+        "Concentration d'acier ! Votre esprit est au sommet ⚡",
+        "Zéro distraction, 100 % maîtrise. Respect ! 🔥"
+    )
+    private val timerAbortedFr = listOf(
+        "Arrêt prématuré ? Ne laissez pas les distractions gagner 😤🍅",
+        "Votre série de concentration vous attend, reprenez vite ! 🔥",
+        "Retraite tactique ? Relançons une session dès maintenant 💢"
+    )
+    private val focusStartFr = listOf(
+        "Lunettes de concentration activées ! Au travail 😎🍅",
+        "Mode concentration profonde activé ! Bon courage 🎯",
+        "Silence total... la scène est à vous ⚡"
+    )
+
+    fun pick(
+        category: ReactionCategory,
+        language: AppLanguage,
+        userProfile: UserProfile? = null
+    ): String {
+        val base = when (language) {
+            AppLanguage.AR -> when (category) {
+                ReactionCategory.TASK_DONE -> listOf(
+                    "عمل ممتاز! أُنجزت المهمة بنجاح 🍅👏",
+                    "إنجاز رائع! خطوة جديدة نحو القمة 🔥",
+                    "انضباط يُحتذى به، إلى المهمة التالية 💪",
+                    "تنفيذ متقن يبعث على الفخر ✨",
+                    "وتيرة تركيز عالية ومستمرة اليوم! 🚀",
+                    "أحسنت! هكذا تُصنع النتائج العظيمة 🎯"
+                )
+                ReactionCategory.POMODORO_DONE -> listOf(
+                    "نصر مستحق! تستحق وسام التركيز اليوم 👑🍅",
+                    "جلسة بومودورو متكاملة! التقط أنفاسك واسترح قليلاً 🏆",
+                    "تركيز فولاذي! ذهنك الآن في قمة عطائه ⚡",
+                    "أتممت الجلسة دون استسلام، أحسنت! 🔥"
+                )
+                ReactionCategory.TIMER_ABORTED -> if (userProfile?.tone == TomatoTone.STRICT) {
+                    listOf(
+                        "توقفت مبكراً؟ لا تدع المشتتات تهزم إرادتك! 😤🍅",
+                        "الانسحاب الآن يقطع سلسلة إنجازك! عد للتركيز فوراً 🔥",
+                        "لم يبقَ سوى القليل... أعد تشغيل المؤقت وأكمل ما بدأت! 💢"
+                    )
+                } else {
+                    listOf(
+                        "توقف مبكر؟ لا بأس، خذ نفساً عميقاً ولنعد معاً 🍅",
+                        "المشتتات حاولت إيقافك، هل نبدأ جلسة قصيرة جديدة؟ 💪",
+                        "سلسلة التركيز تنتظرك، هيا نستأنف بهدوء 🎯"
+                    )
+                }
+                ReactionCategory.STREAK_HYPE -> streakHypeAr
+                ReactionCategory.POKE_TAP -> listOf(
+                    "أهلاً! أنا هنا لمساعدتك على التركيز اليوم 🍅",
+                    "هل نبدأ جلسة بومودورو مركزة الآن؟ 🎯",
+                    "اضغط مرتين لفتح Tomato AI والتخطيط بذكاء ✨"
+                )
+                ReactionCategory.MISSED_DEADLINE -> listOf(
+                    "تراكمت بعض المهام الفائتة، لنرتبها بهدوء معاً 🍅",
+                    "لا تقلق، يمكننا إعادة جدولة المهام المتأخرة بضغطة واحدة ✨"
+                )
+                ReactionCategory.SLEEPY_NIGHT -> listOf(
+                    "تأخر الوقت، تذكّر أن الراحة جزء من الإنجاز 🌙",
+                    "أمسية هادئة! أنجز ما تبقى ثم امنح نفسك قسطاً من النوم 😴"
+                )
+                ReactionCategory.PEEK_CURIOUS -> listOf(
+                    "مرحباً! كيف تسير وتيرة تركيزك اليوم؟ 👀🍅",
+                    "اضغط عليّ في أي وقت للحصول على خطة ذكية ✨",
+                    "ما رأيك في جلسة تركيز سريعة الآن؟ 🎯"
+                )
+                ReactionCategory.FOCUS_START -> listOf(
+                    "وضع التركيز العميق مُفعّل! لننطلق بكل همة 😎🍅",
+                    "هدوء تام... الساحة لك الآن لتحقيق الإنجاز ⚡",
+                    "تجاهل المشتتات، هذه الدقائق ملكك وحدك 🎯"
+                )
+            }
+            AppLanguage.FR -> when (category) {
+                ReactionCategory.TASK_DONE -> taskDoneFr
+                ReactionCategory.POMODORO_DONE -> pomodoroDoneFr
+                ReactionCategory.TIMER_ABORTED -> timerAbortedFr
+                ReactionCategory.STREAK_HYPE -> listOf("Série en feu ! Continuez ainsi 🔥⭐", "Mode concentration maximale activé 🚀")
+                ReactionCategory.POKE_TAP -> listOf("Salut ! Prêt pour une session productive ? 🍅", "Double-cliquez pour ouvrir Tomato AI ✨")
+                ReactionCategory.MISSED_DEADLINE -> listOf("Quelques tâches en retard — réorganisons-les ensemble 🍅")
+                ReactionCategory.SLEEPY_NIGHT -> listOf("Il se fait tard, pensez aussi à vous reposer 🌙")
+                ReactionCategory.PEEK_CURIOUS -> listOf("Coucou ! Comment avance votre concentration aujourd'hui ? 👀🍅")
+                ReactionCategory.FOCUS_START -> focusStartFr
+            }
+            AppLanguage.EN -> when (category) {
+                ReactionCategory.TASK_DONE -> taskDoneEn
+                ReactionCategory.POMODORO_DONE -> pomodoroDoneEn
+                ReactionCategory.TIMER_ABORTED -> timerAbortedEn
+                ReactionCategory.STREAK_HYPE -> streakHypeEn
+                ReactionCategory.POKE_TAP -> pokeTapEn
+                ReactionCategory.MISSED_DEADLINE -> missedDeadlineEn
+                ReactionCategory.SLEEPY_NIGHT -> sleepyNightEn
+                ReactionCategory.PEEK_CURIOUS -> peekCuriousEn
+                ReactionCategory.FOCUS_START -> focusStartEn
+            }
+        }.random()
+
+        val name = userProfile?.name?.trim().orEmpty()
+        return if (name.isNotEmpty() && (category == ReactionCategory.POMODORO_DONE || category == ReactionCategory.FOCUS_START)) {
+            when (language) {
+                AppLanguage.AR -> "$name — $base"
+                AppLanguage.FR -> "$name, $base"
+                AppLanguage.EN -> "$name, $base"
+            }
+        } else {
+            base
         }
-        return list.random()
     }
 }
 

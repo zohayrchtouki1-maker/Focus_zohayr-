@@ -3,4 +3,8 @@
     <string name="accessibility_service_description">خدمة الحظر الصارم لتطبيق FocusTomato لمنع فتح التطبيقات غير المسموحة وقفل الشاشة فورًا أثناء جلسات التركيز.</string>
     <string name="device_admin_label">مشرف الحظر الصارم (FocusTomato)</string>
     <string name="device_admin_description">يسمح لتطبيق FocusTomato بقفل شاشة الهاتف فورًا عند محاولة فتح تطبيق غير مسموح به أثناء جلسة التركيز الصارمة.</string>
+    <string name="shortcut_add_task_short">إضافة مهمة جديدة</string>
+    <string name="shortcut_add_task_long">إضافة مهمة جديدة إلى TOFO</string>
+    <string name="shortcut_start_focus_short">بدء التركيز الآن</string>
+    <string name="shortcut_start_focus_long">بدء جلسة بومودورو فورية</string>
 </resources>
