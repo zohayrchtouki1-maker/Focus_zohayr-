@@ -8,32 +8,27 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import com.example.ai.TomatoPendingActionStatus
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.util.Calendar
-import java.util.TimeZone
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,20 +50,33 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Science
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,40 +85,56 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.example.ai.DiscoveredGeminiModel
 import com.example.ai.TomatoAiService
 import com.example.ai.TomatoChatMessage
 import com.example.ai.TomatoGeminiModel
+import com.example.ai.TomatoModelTier
+import com.example.ai.TomatoPendingActionStatus
 import com.example.mascot.LivingTomatoEngine
 import com.example.mascot.TomatoState
 import com.example.model.AppLanguage
@@ -123,10 +147,16 @@ import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.DarkTextPrimary
 import com.example.ui.theme.DarkTextSecondary
 import com.example.ui.theme.ForestEmerald
+import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Calendar
+import java.util.TimeZone
 
-/**
- * Custom SVG-style vector mascot of a smiling red tomato with little legs/feet and leafy green crown.
- */
+private val ProBg = Color(0xFF121212)
+private val ProCard = Color(0xFF1E1E1E)
+private val ProCardBorder = Color(0xFF2C2C30)
+
 @Composable
 fun SmilingTomatoMascotIcon(
     size: Dp = 38.dp,
@@ -135,13 +165,10 @@ fun SmilingTomatoMascotIcon(
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
         val h = this.size.height
-
-        // 1. Little legs and feet at the bottom
         val legColor = Color(0xFF4E2A2A)
         val shoeColor = Color(0xFFE05246)
         val legStroke = w * 0.075f
 
-        // Left leg
         drawLine(
             color = legColor,
             start = Offset(w * 0.38f, h * 0.74f),
@@ -149,15 +176,12 @@ fun SmilingTomatoMascotIcon(
             strokeWidth = legStroke,
             cap = StrokeCap.Round
         )
-        // Left little foot/shoe
         drawRoundRect(
             color = shoeColor,
             topLeft = Offset(w * 0.23f, h * 0.86f),
             size = Size(w * 0.17f, h * 0.10f),
             cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
         )
-
-        // Right leg
         drawLine(
             color = legColor,
             start = Offset(w * 0.62f, h * 0.74f),
@@ -165,7 +189,6 @@ fun SmilingTomatoMascotIcon(
             strokeWidth = legStroke,
             cap = StrokeCap.Round
         )
-        // Right little foot/shoe
         drawRoundRect(
             color = shoeColor,
             topLeft = Offset(w * 0.60f, h * 0.86f),
@@ -173,7 +196,6 @@ fun SmilingTomatoMascotIcon(
             cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
         )
 
-        // 2. Plump Red Tomato Body
         val tomatoRed = Color(0xFFE5483B)
         val tomatoShadow = Color(0xFFC8372B)
         drawOval(
@@ -186,15 +208,12 @@ fun SmilingTomatoMascotIcon(
             topLeft = Offset(w * 0.12f, h * 0.19f),
             size = Size(w * 0.76f, h * 0.59f)
         )
-
-        // Glossy highlight on upper-left of tomato
         drawOval(
             color = Color.White.copy(alpha = 0.28f),
             topLeft = Offset(w * 0.22f, h * 0.27f),
             size = Size(w * 0.16f, h * 0.10f)
         )
 
-        // 3. Green Leafy Stem Crown at the top
         val leafGreen = Color(0xFF22C55E)
         val stemDarkGreen = Color(0xFF15803D)
         val crownPath = Path().apply {
@@ -219,14 +238,12 @@ fun SmilingTomatoMascotIcon(
             cap = StrokeCap.Round
         )
 
-        // 4. Cute Eyes
         val eyeColor = Color(0xFF1E1414)
         val eyeRadius = w * 0.048f
         val leftEyeCenter = Offset(w * 0.37f, h * 0.46f)
         val rightEyeCenter = Offset(w * 0.63f, h * 0.46f)
         drawCircle(color = eyeColor, radius = eyeRadius, center = leftEyeCenter)
         drawCircle(color = eyeColor, radius = eyeRadius, center = rightEyeCenter)
-        // Tiny white eye sparkles
         drawCircle(
             color = Color.White,
             radius = eyeRadius * 0.38f,
@@ -237,8 +254,6 @@ fun SmilingTomatoMascotIcon(
             radius = eyeRadius * 0.38f,
             center = Offset(rightEyeCenter.x - eyeRadius * 0.25f, rightEyeCenter.y - eyeRadius * 0.25f)
         )
-
-        // 5. Rosy Cheeks
         val cheekColor = Color(0xFFFF9E99).copy(alpha = 0.65f)
         drawOval(
             color = cheekColor,
@@ -250,16 +265,13 @@ fun SmilingTomatoMascotIcon(
             topLeft = Offset(w * 0.66f, h * 0.49f),
             size = Size(w * 0.10f, h * 0.06f)
         )
-
-        // 6. Happy Smile Arc
         drawArc(
             color = eyeColor,
             startAngle = 15f,
             sweepAngle = 150f,
             useCenter = false,
             topLeft = Offset(w * 0.41f, h * 0.46f),
-            size = Size(w * 0.18f, h * 0.13f),
-            style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
+            size = Size(w * 0.18f, h * 0.12f)
         )
     }
 }
@@ -269,17 +281,27 @@ fun SmilingTomatoMascotIcon(
 fun TomatoAiDialog(
     apiKey: String,
     selectedModel: TomatoGeminiModel = TomatoGeminiModel.FLASH_2_5,
+    selectedModelId: String = TomatoAiService.ADAPTIVE_MODEL_ID,
+    availableModels: List<DiscoveredGeminiModel> = emptyList(),
+    isRefreshingModels: Boolean = false,
+    liveStatus: String? = null,
+    savedRules: List<String> = emptyList(),
     messages: List<TomatoChatMessage>,
     isLoading: Boolean,
     language: AppLanguage,
     mascotState: TomatoState = TomatoState.IDLE_BREATHE,
     onSaveApiKey: (String) -> Unit,
     onSelectModel: (TomatoGeminiModel) -> Unit = {},
+    onSelectModelId: (String) -> Unit = { onSelectModel(TomatoGeminiModel.fromModelId(it)) },
+    onRefreshModels: () -> Unit = {},
     onSendMessage: (String) -> Unit,
     onSendMultimodalMessage: (String, String?, String?) -> Unit = { txt, _, _ -> onSendMessage(txt) },
+    onStopGenerating: () -> Unit = {},
+    onRegenerateMessage: (String) -> Unit = {},
     onUndoMessageAction: (String) -> Unit = {},
     onConfirmPreview: (String) -> Unit = {},
     onCancelPreview: (String) -> Unit = {},
+    onClearSavedRules: () -> Unit = {},
     pendingTasksCount: Int = 0,
     overdueTasksCount: Int = 0,
     onClearChat: () -> Unit,
@@ -289,12 +311,21 @@ fun TomatoAiDialog(
     BackHandler(onBack = onDismiss)
 
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     val isArabic = language == AppLanguage.AR
+
     var showKeyEditor by remember(apiKey) { mutableStateOf(apiKey.isBlank()) }
     var draftKey by remember(apiKey) { mutableStateOf(apiKey) }
     var showKeyPlaintext by remember { mutableStateOf(false) }
     var inputMessage by remember { mutableStateOf("") }
     var modelDropdownExpanded by remember { mutableStateOf(false) }
+    var overflowMenuExpanded by remember { mutableStateOf(false) }
+    var showMemoryDialog by remember { mutableStateOf(false) }
+
+    // Attached image preview state before sending
+    var pendingImageBase64 by remember { mutableStateOf<String?>(null) }
+    var pendingImageBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
     // Voice-to-Task (Darija) recording state
     var isRecordingAudio by remember { mutableStateOf(false) }
@@ -388,13 +419,8 @@ fun TomatoAiDialog(
                     } else rawBmp
                     val baos = ByteArrayOutputStream()
                     scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
-                    val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                    val prompt = if (isArabic) {
-                        "استخرج جميع الحصص أو الامتحانات أو المهام من هذه الصورة وجدولها كمهام بومودورو في التطبيق."
-                    } else {
-                        "Extract all classes, exams, or tasks from this image and schedule them as Pomodoro tasks in the app."
-                    }
-                    onSendMultimodalMessage(prompt, b64, "image/jpeg")
+                    pendingImageBase64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    pendingImageBitmap = scaled
                 }
             } catch (_: Exception) {
             }
@@ -402,10 +428,30 @@ fun TomatoAiDialog(
     }
 
     val listState = rememberLazyListState()
+    val showScrollToBottom by remember {
+        derivedStateOf {
+            val total = listState.layoutInfo.totalItemsCount
+            if (total <= 1) false
+            else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible < total - 2
+            }
+        }
+    }
 
-    LaunchedEffect(messages.size, isLoading) {
-        if (messages.isNotEmpty()) {
+    val lastMsgLen = messages.lastOrNull()?.text?.length ?: 0
+    LaunchedEffect(messages.size, lastMsgLen) {
+        if (messages.isNotEmpty() && !showScrollToBottom) {
             listState.animateScrollToItem(messages.size - 1)
+        }
+    }
+
+    val activeModelBadge = remember(selectedModelId, availableModels, isArabic) {
+        if (selectedModelId == TomatoAiService.ADAPTIVE_MODEL_ID) {
+            if (isArabic) "✨ متكيف (تلقائي)" else "✨ Adaptive"
+        } else {
+            availableModels.find { it.modelId == selectedModelId }?.shortBadge
+                ?: selectedModelId.removePrefix("gemini-").take(18)
         }
     }
 
@@ -413,7 +459,7 @@ fun TomatoAiDialog(
         modifier = Modifier
             .fillMaxSize()
             .testTag("tomato_ai_screen"),
-        color = DarkBackground,
+        color = ProBg,
         contentColor = DarkTextPrimary
     ) {
         Column(
@@ -423,308 +469,272 @@ fun TomatoAiDialog(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
-            // Top Header with Smiling Red Tomato Mascot + "Tomato AI" Title + Model Selector Pill + API Key Icon + Close Icon
+            // Modern Compact Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(DarkSurface)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .background(ProBg)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .testTag("tomato_ai_close_button")
                 ) {
-                    LivingTomatoEngine(
-                        state = if (isLoading) TomatoState.THINKING_AI else mascotState,
-                        size = 44.dp
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = if (isArabic) "إغلاق" else "Close",
+                        tint = DarkTextPrimary,
+                        modifier = Modifier.size(22.dp)
                     )
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Tomato AI",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DarkTextPrimary
-                            )
-                            Box {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(CoralPrimary.copy(alpha = 0.16f))
-                                        .border(1.dp, CoralPrimary.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
-                                        .clickable { modelDropdownExpanded = true }
-                                        .padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
-                                        .testTag("tomato_ai_model_selector_pill")
-                                ) {
-                                    Text(
-                                        text = selectedModel.shortBadge,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = CoralPrimary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = null,
-                                        tint = CoralPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                }
 
-                                DropdownMenu(
-                                    expanded = modelDropdownExpanded,
-                                    onDismissRequest = { modelDropdownExpanded = false },
-                                    modifier = Modifier
-                                        .background(DarkSurface)
-                                        .border(1.dp, DarkOutline, RoundedCornerShape(8.dp))
-                                ) {
-                                    TomatoGeminiModel.entries.forEach { modelOption ->
-                                        val isSelected = modelOption == selectedModel
+                Spacer(Modifier.width(6.dp))
+
+                LivingTomatoEngine(
+                    state = if (isLoading) TomatoState.THINKING_AI else mascotState,
+                    size = 34.dp
+                )
+
+                Spacer(Modifier.width(8.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Tomato AI",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkTextPrimary,
+                        maxLines = 1
+                    )
+                    // Pill-shaped Interactive Model Selector Dropdown
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = ProCard,
+                            border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable {
+                                    modelDropdownExpanded = true
+                                    onRefreshModels()
+                                }
+                                .testTag("tomato_ai_model_selector")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = activeModelBadge,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CoralPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ArrowDropDown,
+                                    contentDescription = null,
+                                    tint = CoralPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = modelDropdownExpanded,
+                            onDismissRequest = { modelDropdownExpanded = false },
+                            containerColor = ProCard
+                        ) {
+                            // Top Default Option: Adaptive (Auto)
+                            val isAdaptive = selectedModelId == TomatoAiService.ADAPTIVE_MODEL_ID
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(
+                                            text = if (isArabic) "✨ متكيف (تلقائي)" else "✨ Adaptive (Auto)",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isAdaptive) CoralPrimary else DarkTextPrimary
+                                        )
+                                        Text(
+                                            text = if (isArabic) "يختار أفضل نموذج تلقائياً حسب صعوبة طلبك" else "Auto-routes between Lite, Flash & Pro",
+                                            fontSize = 11.sp,
+                                            color = DarkTextSecondary
+                                        )
+                                    }
+                                },
+                                trailingIcon = {
+                                    if (isAdaptive) {
+                                        Icon(Icons.Default.Check, null, tint = CoralPrimary, modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                                onClick = {
+                                    onSelectModelId(TomatoAiService.ADAPTIVE_MODEL_ID)
+                                    modelDropdownExpanded = false
+                                }
+                            )
+
+                            HorizontalDivider(color = ProCardBorder)
+
+                            val grouped = availableModels.groupBy { it.tier }
+                            listOf(TomatoModelTier.LITE, TomatoModelTier.FLASH, TomatoModelTier.PRO).forEach { tier ->
+                                val tierModels = grouped[tier].orEmpty()
+                                if (tierModels.isNotEmpty()) {
+                                    Text(
+                                        text = if (isArabic) tier.labelAr else tier.labelEn,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DarkTextSecondary,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                    tierModels.forEach { m ->
+                                        val isSelected = selectedModelId == m.modelId
                                         DropdownMenuItem(
                                             text = {
-                                                Column {
-                                                    Text(
-                                                        text = modelOption.displayLabel,
-                                                        fontSize = 13.sp,
-                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (isSelected) CoralPrimary else DarkTextPrimary
-                                                    )
-                                                    Text(
-                                                        text = modelOption.modelId,
-                                                        fontSize = 11.sp,
-                                                        color = DarkTextSecondary
-                                                    )
-                                                }
+                                                Text(
+                                                    text = m.shortBadge,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) CoralPrimary else DarkTextPrimary
+                                                )
                                             },
                                             trailingIcon = {
                                                 if (isSelected) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Check,
-                                                        contentDescription = null,
-                                                        tint = CoralPrimary,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
+                                                    Icon(Icons.Default.Check, null, tint = CoralPrimary, modifier = Modifier.size(16.dp))
                                                 }
                                             },
                                             onClick = {
-                                                onSelectModel(modelOption)
+                                                onSelectModelId(m.modelId)
                                                 modelDropdownExpanded = false
-                                            },
-                                            modifier = Modifier.testTag("tomato_model_option_${modelOption.modelId}")
+                                            }
                                         )
                                     }
                                 }
                             }
-                        }
-                        Text(
-                            text = if (isArabic) {
-                                "مساعد ذكي متصل بمهامك ومؤقتك مباشرة"
-                            } else {
-                                "Autonomous assistant connected to your live tasks & alarms"
-                            },
-                            fontSize = 11.sp,
-                            color = DarkTextSecondary
-                        )
-                    }
-                }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (messages.isNotEmpty() && !showKeyEditor) {
-                        IconButton(
-                            onClick = onClearChat,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .testTag("tomato_ai_clear_chat_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.DeleteSweep,
-                                contentDescription = if (isArabic) "مسح المحادثة" else "Clear Chat",
-                                tint = DarkIconMuted,
-                                modifier = Modifier.size(20.dp)
+                            HorizontalDivider(color = ProCardBorder)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isRefreshingModels) {
+                                            if (isArabic) "جاري تحديث النماذج..." else "Refreshing..."
+                                        } else {
+                                            if (isArabic) "🔄 تحديث قائمة النماذج" else "🔄 Refresh Live Models"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = CoralPrimary
+                                    )
+                                },
+                                onClick = { onRefreshModels() }
                             )
                         }
                     }
+                }
 
+                // Neat Overflow Menu: New Chat / Saved Memory Rules / Settings
+                Box {
                     IconButton(
-                        onClick = onOpenMascotDebug,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("tomato_ai_debug_button")
+                        onClick = { overflowMenuExpanded = true },
+                        modifier = Modifier.size(38.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Science,
-                            contentDescription = if (isArabic) "اختبار حركات طماطم" else "Mascot Debug Lab",
-                            tint = DarkIconMuted,
-                            modifier = Modifier.size(20.dp)
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Menu",
+                            tint = DarkIconMuted
                         )
                     }
-
-                    IconButton(
-                        onClick = {
-                            draftKey = apiKey
-                            showKeyEditor = !showKeyEditor
-                        },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("tomato_ai_key_button")
+                    DropdownMenu(
+                        expanded = overflowMenuExpanded,
+                        onDismissRequest = { overflowMenuExpanded = false },
+                        containerColor = ProCard
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = if (isArabic) "إعداد مفتاح Gemini API" else "Gemini API Key",
-                            tint = if (apiKey.isBlank() || showKeyEditor) CoralPrimary else DarkIconMuted,
-                            modifier = Modifier.size(20.dp)
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Add, null, tint = CoralPrimary, modifier = Modifier.size(18.dp)) },
+                            text = { Text(if (isArabic) "محادثة جديدة" else "New Chat", color = DarkTextPrimary, fontSize = 13.sp) },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onClearChat()
+                            }
                         )
-                    }
-
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .testTag("tomato_ai_close_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = if (isArabic) "إغلاق" else "Close",
-                            tint = DarkIconMuted,
-                            modifier = Modifier.size(22.dp)
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Psychology, null, tint = ForestEmerald, modifier = Modifier.size(18.dp)) },
+                            text = {
+                                Text(
+                                    text = if (isArabic) "القواعد المحفوظة (${savedRules.size})" else "Saved Rules (${savedRules.size})",
+                                    color = DarkTextPrimary,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                showMemoryDialog = true
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Key, null, tint = DarkIconMuted, modifier = Modifier.size(18.dp)) },
+                            text = { Text(if (isArabic) "إعدادات مفتاح API" else "API Key Settings", color = DarkTextPrimary, fontSize = 13.sp) },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                showKeyEditor = !showKeyEditor
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Science, null, tint = DarkIconMuted, modifier = Modifier.size(18.dp)) },
+                            text = { Text(if (isArabic) "لوحة تعابير Tomato" else "Mascot Debug Panel", color = DarkTextPrimary, fontSize = 13.sp) },
+                            onClick = {
+                                overflowMenuExpanded = false
+                                onOpenMascotDebug()
+                            }
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = DarkOutline)
+            HorizontalDivider(color = ProCardBorder)
 
-            // API Key & Model Setup / Update View
-            AnimatedVisibility(
-                visible = showKeyEditor || apiKey.isBlank(),
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
+            // API Key Setup Panel
+            AnimatedVisibility(visible = showKeyEditor) {
                 Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = ProCard,
+                    border = BorderStroke(1.dp, ProCardBorder),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    color = DarkSurface,
-                    border = BorderStroke(1.dp, DarkOutline)
+                        .padding(16.dp)
                 ) {
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(18.dp),
+                        modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Key,
-                                contentDescription = null,
-                                tint = CoralPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = if (isArabic) "إعداد مفتاح Gemini API والنموذج" else "Personal Gemini API Key & Model Setup",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DarkTextPrimary
-                            )
-                        }
-
+                        Text(
+                            text = if (isArabic) "ربط مفتاح Gemini API" else "Connect Gemini API Key",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkTextPrimary
+                        )
                         Text(
                             text = if (isArabic) {
-                                "أدخل مفتاح Gemini API الخاص بك لتفعيل مساعد Tomato AI (${selectedModel.modelId}). يتم حفظ المفتاح والنموذج محلياً على جهازك فقط."
+                                "أدخل مفتاح Google Gemini API لتفعيل المحادثة المباشرة، اكتشاف النماذج، والأوامر الصوتية والصور."
                             } else {
-                                "Paste your personal Gemini API Key to enable Tomato AI (${selectedModel.modelId}). Stored locally on your device."
+                                "Enter your Google Gemini API key to unlock live model discovery, streaming, voice, and image scheduling."
                             },
-                            fontSize = 13.sp,
-                            color = DarkTextSecondary,
-                            lineHeight = 19.sp
+                            fontSize = 12.sp,
+                            color = DarkTextSecondary
                         )
-
-                        // Model Selector Options inside Settings / Key Card
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = if (isArabic) "اختر نموذج Gemini:" else "Select Gemini Model:",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DarkTextSecondary
-                            )
-                            TomatoGeminiModel.entries.forEach { modelOption ->
-                                val isSelected = modelOption == selectedModel
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (isSelected) CoralPrimary.copy(alpha = 0.14f) else DarkBackground
-                                        )
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isSelected) CoralPrimary else DarkOutline,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .clickable { onSelectModel(modelOption) }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = modelOption.displayLabel,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSelected) CoralPrimary else DarkTextPrimary
-                                        )
-                                        Text(
-                                            text = modelOption.modelId,
-                                            fontSize = 11.sp,
-                                            color = DarkTextSecondary
-                                        )
-                                    }
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = null,
-                                            tint = CoralPrimary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
                         OutlinedTextField(
                             value = draftKey,
                             onValueChange = { draftKey = it },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("tomato_ai_key_input"),
-                            placeholder = {
-                                Text(
-                                    text = "AIzaSy...",
-                                    color = DarkTextSecondary.copy(alpha = 0.6f)
-                                )
-                            },
+                            placeholder = { Text("AIzaSy...", color = DarkTextSecondary.copy(alpha = 0.6f)) },
                             singleLine = true,
-                            visualTransformation = if (showKeyPlaintext) {
-                                VisualTransformation.None
-                            } else {
-                                PasswordVisualTransformation()
-                            },
+                            visualTransformation = if (showKeyPlaintext) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
                                 IconButton(onClick = { showKeyPlaintext = !showKeyPlaintext }) {
                                     Icon(
@@ -736,33 +746,25 @@ fun TomatoAiDialog(
                             },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = CoralPrimary,
-                                unfocusedBorderColor = DarkOutline,
+                                unfocusedBorderColor = ProCardBorder,
                                 focusedTextColor = DarkTextPrimary,
                                 unfocusedTextColor = DarkTextPrimary,
                                 cursorColor = CoralPrimary,
-                                focusedContainerColor = DarkBackground,
-                                unfocusedContainerColor = DarkBackground
+                                focusedContainerColor = ProBg,
+                                unfocusedContainerColor = ProBg
                             ),
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(12.dp)
                         )
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.End
                         ) {
                             if (apiKey.isNotBlank()) {
-                                TextButton(
-                                    onClick = { showKeyEditor = false }
-                                ) {
-                                    Text(
-                                        text = if (isArabic) "إلغاء" else "Cancel",
-                                        color = DarkTextSecondary
-                                    )
+                                TextButton(onClick = { showKeyEditor = false }) {
+                                    Text(if (isArabic) "إلغاء" else "Cancel", color = DarkTextSecondary)
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(Modifier.width(8.dp))
                             }
-
                             Button(
                                 onClick = {
                                     val clean = draftKey.trim()
@@ -772,30 +774,20 @@ fun TomatoAiDialog(
                                     }
                                 },
                                 enabled = draftKey.trim().isNotEmpty(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CoralPrimary,
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("tomato_ai_save_key_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = if (isArabic) "حفظ وبدء المحادثة" else "Save & Open Chat",
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isArabic) "حفظ وبدء المحادثة" else "Save & Start", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
 
-            // Chat Interface (automatically shown once API key is saved)
+            // Main Chat Area
             if (apiKey.isNotBlank() && !showKeyEditor) {
                 Box(
                     modifier = Modifier
@@ -803,67 +795,91 @@ fun TomatoAiDialog(
                         .fillMaxWidth()
                 ) {
                     if (messages.isEmpty() && !isLoading) {
-                        // Clean Empty State with Quick Prompt Suggestions
+                        // Smart Empty State with 4 Clean Starter Cards
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(24.dp),
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
                             LivingTomatoEngine(
-                                state = if (isLoading) TomatoState.THINKING_AI else TomatoState.PEEK_EDGE,
-                                size = 82.dp
+                                state = TomatoState.PEEK_EDGE,
+                                size = 84.dp
                             )
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(Modifier.height(12.dp))
                             Text(
-                                text = if (isArabic) "مرحباً! أنا Tomato AI 🍅" else "Hi! I'm Tomato AI 🍅",
-                                fontSize = 18.sp,
+                                text = if (isArabic) "مرحباً! كيف أساعدك اليوم؟" else "Hey! How can I help today?",
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = DarkTextPrimary,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(6.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = if (isArabic) {
-                                    "أنا مطّلع تلقائياً على جميع مهامك، مشاريعك، وساعات تركيزك. اطلب مني خطة الصباح، مراجعة المساء، تقسيم مهمة، أو تشغيل البومودورو فوراً!"
+                                    "مدعوم بالتوجيه الذكي بين النماذج، الأوامر الصوتية، واستخراج الجداول من الصور."
                                 } else {
-                                    "I have live awareness of your tasks, streaks, and energy patterns. Ask for a Morning Briefing, Nightly Review, task breakdown, or start a Pomodoro directly!"
+                                    "Powered by Adaptive model routing, voice commands, and image-to-schedule."
                                 },
                                 fontSize = 13.sp,
                                 color = DarkTextSecondary,
                                 textAlign = TextAlign.Center,
-                                lineHeight = 19.sp,
-                                modifier = Modifier.widthIn(max = 420.dp)
+                                modifier = Modifier.widthIn(max = 360.dp)
                             )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            Spacer(Modifier.height(22.dp))
+
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.widthIn(max = 420.dp)
                             ) {
-                                val quickActions = listOf(
-                                    (if (isArabic) "☀️ خطة الصباح" else "☀️ Morning Plan") to TomatoAiService.buildDailyBriefingPrompt(isArabic),
-                                    (if (isArabic) "🌙 مراجعة المساء" else "🌙 Nightly Review") to TomatoAiService.buildNightlyReviewPrompt(isArabic),
-                                    (if (isArabic) "📅 ترتيب المتأخرة" else "📅 Reschedule Overdue") to (if (isArabic) "أعد جدولة مهامي المتأخرة بواقعية" else "Smartly reschedule my overdue tasks"),
-                                    (if (isArabic) "🍅 ابدأ جلسة 25 د" else "🍅 Start 25m Focus") to (if (isArabic) "ابدأ جلسة بومودورو 25 دقيقة الآن" else "Start a 25 minute Pomodoro session now")
-                                )
-                                quickActions.forEach { (label, prompt) ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(DarkSurfaceVariant)
-                                            .border(1.dp, CoralPrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                                            .clickable { onSendMessage(prompt) }
-                                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = label,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = DarkTextPrimary
-                                        )
-                                    }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    StarterActionCard(
+                                        emoji = "☀️",
+                                        title = if (isArabic) "نظم لي نهاري" else "Plan My Day",
+                                        subtitle = if (isArabic) "خطة ذكية لمهام اليوم" else "Smart daily schedule",
+                                        onClick = { onSendMessage(TomatoAiService.buildDailyBriefingPrompt(isArabic)) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StarterActionCard(
+                                        emoji = "📷",
+                                        title = if (isArabic) "صور جدول الحصص" else "Image to Schedule",
+                                        subtitle = if (isArabic) "استخرج المهام من صورة" else "Extract tasks from photo",
+                                        onClick = { imagePickerLauncher.launch("image/*") },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    StarterActionCard(
+                                        emoji = "📊",
+                                        title = if (isArabic) "تقرير الأسبوع" else "Weekly Audit",
+                                        subtitle = if (isArabic) "ملخص إنجازاتك وتركيزك" else "Focus & streak summary",
+                                        onClick = {
+                                            onSendMessage(
+                                                if (isArabic) "استخدم أداة get_weekly_audit_data وقدّم لي تقريراً أسبوعياً شاملاً عن إنجازاتي وساعات تركيزي والمهام المؤجلة"
+                                                else "Run get_weekly_audit_data and give me a weekly productivity audit"
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StarterActionCard(
+                                        emoji = "🍅",
+                                        title = if (isArabic) "بدا جلسة تركيز" else "Start Focus",
+                                        subtitle = if (isArabic) "مؤقت بومودورو 25 دقيقة" else "25m Pomodoro session",
+                                        onClick = {
+                                            onSendMessage(
+                                                if (isArabic) "ابدأ جلسة بومودورو 25 دقيقة الآن"
+                                                else "Start a 25 minute Pomodoro session now"
+                                            )
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }
@@ -871,7 +887,7 @@ fun TomatoAiDialog(
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             items(messages, key = { it.id }) { msg ->
@@ -879,6 +895,15 @@ fun TomatoAiDialog(
                                     message = msg,
                                     isArabic = isArabic,
                                     onEditApiKey = { showKeyEditor = true },
+                                    onCopyText = { textToCopy ->
+                                        clipboard.setText(AnnotatedString(textToCopy))
+                                        Toast.makeText(
+                                            context,
+                                            if (isArabic) "تم نسخ النص" else "Copied",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onRegenerate = { onRegenerateMessage(msg.id) },
                                     onUndoAction = { onUndoMessageAction(msg.id) },
                                     onConfirmPreview = { onConfirmPreview(msg.id) },
                                     onCancelPreview = { onCancelPreview(msg.id) }
@@ -886,217 +911,449 @@ fun TomatoAiDialog(
                             }
 
                             if (isLoading) {
-                                item(key = "tomato_loading_indicator") {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(DarkSurface)
-                                            .border(1.dp, DarkOutline, RoundedCornerShape(14.dp))
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = CoralPrimary,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = if (isArabic) {
-                                                "Tomato AI يفكر وينفذ الإجراءات..."
-                                            } else {
-                                                "Tomato AI is thinking & executing actions..."
-                                            },
-                                            fontSize = 13.sp,
-                                            color = DarkTextSecondary
-                                        )
-                                    }
+                                item(key = "tomato_live_status_pill") {
+                                    LiveStatusIndicatorPill(
+                                        statusText = liveStatus ?: if (isArabic) "جاري التحليل..." else "Analyzing..."
+                                    )
                                 }
                             }
                         }
-                    }
-                }
 
-                HorizontalDivider(color = DarkOutline)
-
-                // Smart Quick Chips tailored to GMT+0 time & pending tasks
-                val utcHour = remember {
-                    Calendar.getInstance(TimeZone.getTimeZone("UTC")).get(Calendar.HOUR_OF_DAY)
-                }
-                val smartChips = remember(isArabic, utcHour, pendingTasksCount, overdueTasksCount) {
-                    buildList {
-                        if (pendingTasksCount > 0 || overdueTasksCount > 0) {
-                            add(
-                                (if (isArabic) "🔄 تخربق ليا النهار" else "🔄 Rebuild My Day") to
-                                    (if (isArabic) "تخربق ليا النهار: اقرأ مهامي المتبقية والوقت المتبقي اليوم وأعد بناء جدول واقعي" else "Rebuild a realistic schedule for the rest of today based on my remaining tasks and time")
-                            )
-                        }
-                        if (utcHour < 13) {
-                            add((if (isArabic) "☀️ خطة الصباح" else "☀️ Morning Plan") to TomatoAiService.buildDailyBriefingPrompt(isArabic))
-                        } else {
-                            add((if (isArabic) "🌙 مراجعة المساء" else "🌙 Nightly Review") to TomatoAiService.buildNightlyReviewPrompt(isArabic))
-                        }
-                        add(
-                            (if (isArabic) "📊 التقرير الأسبوعي" else "📊 Weekly Audit") to
-                                (if (isArabic) "استخدم أداة get_weekly_audit_data وقدّم لي تقريراً أسبوعياً شاملاً عن إنجازاتي وساعات تركيزي والمهام المؤجلة" else "Run get_weekly_audit_data and give me a weekly productivity audit")
-                        )
-                        add(
-                            (if (isArabic) "🔁 ترحيل المتبقي لغداً" else "🔁 Carry Over Unfinished") to
-                                (if (isArabic) "استخدم carry_over_unfinished لترحيل البومودوروات المتبقية من اليوم إلى أقرب وقت متاح غداً" else "Use carry_over_unfinished to move remaining Pomodoros from today to tomorrow")
-                        )
-                        add(
-                            (if (isArabic) "🍅 ابدأ 25 د" else "🍅 Start 25m") to
-                                (if (isArabic) "ابدأ جلسة بومودورو 25 دقيقة الآن" else "Start a 25 minute Pomodoro session now")
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(DarkBackground)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    smartChips.forEach { (label, prompt) ->
-                        Surface(
-                            shape = RoundedCornerShape(99.dp),
-                            color = DarkSurfaceVariant,
-                            border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                        // Floating Scroll-to-Bottom Button
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showScrollToBottom,
+                            enter = fadeIn() + scaleIn(),
+                            exit = fadeOut() + scaleOut(),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(99.dp))
-                                .clickable(enabled = !isLoading) { onSendMessage(prompt) }
+                                .align(Alignment.BottomEnd)
+                                .padding(14.dp)
                         ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = DarkTextPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
+                            SmallFloatingActionButton(
+                                onClick = {
+                                    scope.launch {
+                                        if (messages.isNotEmpty()) {
+                                            listState.animateScrollToItem(messages.size - 1)
+                                        }
+                                    }
+                                },
+                                containerColor = ProCard,
+                                contentColor = CoralPrimary,
+                                shape = CircleShape
+                            ) {
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Scroll to bottom")
+                            }
                         }
                     }
                 }
 
-                // Bottom Chat Text Input Bar (with Image-to-Schedule & Voice-to-Task Mic)
-                Row(
+                // Floating Bottom Input Dock
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(DarkSurface)
-                        .padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .background(ProBg)
+                        .padding(top = 4.dp, bottom = 10.dp)
                 ) {
-                    IconButton(
-                        onClick = { imagePickerLauncher.launch("image/*") },
-                        enabled = !isLoading && !isRecordingAudio,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Image,
-                            contentDescription = if (isArabic) "جدول من صورة" else "Image to Schedule",
-                            tint = DarkIconMuted,
-                            modifier = Modifier.size(22.dp)
-                        )
+                    // Horizontally Scrollable Smart Quick Chips
+                    val utcHour = remember {
+                        Calendar.getInstance(TimeZone.getTimeZone("UTC")).get(Calendar.HOUR_OF_DAY)
                     }
-
-                    IconButton(
-                        onClick = {
-                            if (isRecordingAudio) {
-                                stopAndSendAudio()
+                    val smartChips = remember(isArabic, utcHour, pendingTasksCount, overdueTasksCount) {
+                        buildList {
+                            if (pendingTasksCount > 0 || overdueTasksCount > 0) {
+                                add(
+                                    (if (isArabic) "🔄 تخربق ليا النهار" else "🔄 Rebuild My Day") to
+                                        (if (isArabic) "تخربق ليا النهار: اقرأ مهامي المتبقية والوقت المتبقي اليوم وأعد بناء جدول واقعي" else "Rebuild a realistic schedule for today")
+                                )
+                            }
+                            if (utcHour < 13) {
+                                add((if (isArabic) "☀️ خطة الصباح" else "☀️ Morning Plan") to TomatoAiService.buildDailyBriefingPrompt(isArabic))
                             } else {
-                                val granted = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (granted) {
-                                    startAudioRecording()
-                                } else {
-                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                }
+                                add((if (isArabic) "🌙 مراجعة المساء" else "🌙 Nightly Review") to TomatoAiService.buildNightlyReviewPrompt(isArabic))
                             }
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(if (isRecordingAudio) CoralPrimary.copy(alpha = 0.2f) else Color.Transparent)
-                    ) {
-                        Icon(
-                            imageVector = if (isRecordingAudio) Icons.Default.Stop else Icons.Default.Mic,
-                            contentDescription = if (isArabic) "أمر صوتي" else "Voice to Task",
-                            tint = if (isRecordingAudio) CoralPrimary else DarkIconMuted,
-                            modifier = Modifier.size(22.dp)
-                        )
+                            add(
+                                (if (isArabic) "📊 التقرير الأسبوعي" else "📊 Weekly Audit") to
+                                    (if (isArabic) "استخدم أداة get_weekly_audit_data وقدّم لي تقريراً أسبوعياً شاملاً عن إنجازاتي وساعات تركيزي والمهام المؤجلة" else "Run get_weekly_audit_data and give me a weekly audit")
+                            )
+                            add(
+                                (if (isArabic) "🔁 ترحيل المتبقي لغداً" else "🔁 Carry Over") to
+                                    (if (isArabic) "استخدم carry_over_unfinished لترحيل البومودوروات المتبقية من اليوم إلى أقرب وقت متاح غداً" else "Use carry_over_unfinished to move remaining Pomodoros to tomorrow")
+                            )
+                            add(
+                                (if (isArabic) "🍅 ابدأ 25 د" else "🍅 Start 25m") to
+                                    (if (isArabic) "ابدأ جلسة بومودورو 25 دقيقة الآن" else "Start a 25 minute Pomodoro session now")
+                            )
+                        }
                     }
 
-                    OutlinedTextField(
-                        value = inputMessage,
-                        onValueChange = { inputMessage = it },
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("tomato_ai_message_input"),
-                        placeholder = {
-                            Text(
-                                text = when {
-                                    isRecordingAudio -> if (isArabic) "جارٍ التسجيل... اضغط لإرسال الصوت" else "Recording... tap stop to send"
-                                    isArabic -> "اكتب رسالتك أو جدولك لـ Tomato AI..."
-                                    else -> "Ask Tomato AI or give a schedule..."
-                                },
-                                fontSize = 13.sp,
-                                color = if (isRecordingAudio) CoralPrimary else DarkTextSecondary.copy(alpha = 0.65f)
-                            )
-                        },
-                        maxLines = 4,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(
-                            onSend = {
-                                val text = inputMessage.trim()
-                                if (text.isNotEmpty() && !isLoading) {
-                                    inputMessage = ""
-                                    onSendMessage(text)
-                                }
-                            }
-                        ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CoralPrimary,
-                            unfocusedBorderColor = DarkOutline,
-                            focusedTextColor = DarkTextPrimary,
-                            unfocusedTextColor = DarkTextPrimary,
-                            cursorColor = CoralPrimary,
-                            focusedContainerColor = DarkBackground,
-                            unfocusedContainerColor = DarkBackground
-                        ),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-
-                    val canSend = inputMessage.trim().isNotEmpty() && !isLoading
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .background(if (canSend) CoralPrimary else DarkSurfaceVariant)
-                            .clickable(enabled = canSend) {
-                                val text = inputMessage.trim()
-                                if (text.isNotEmpty()) {
-                                    inputMessage = ""
-                                    onSendMessage(text)
-                                }
-                            }
-                            .testTag("tomato_ai_send_button"),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = if (isArabic) "إرسال" else "Send",
-                            tint = if (canSend) Color.White else DarkIconMuted,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        smartChips.forEach { (label, prompt) ->
+                            Surface(
+                                shape = RoundedCornerShape(99.dp),
+                                color = ProCard,
+                                border = BorderStroke(1.dp, ProCardBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .clickable(enabled = !isLoading) { onSendMessage(prompt) }
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DarkTextPrimary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Image Attachment Thumbnail Preview before sending
+                    AnimatedVisibility(visible = pendingImageBitmap != null) {
+                        pendingImageBitmap?.let { bmp ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ProCard)
+                                    .border(1.dp, CoralPrimary.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                                    .padding(6.dp)
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = "Attachment",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = if (isArabic) "صورة جاهزة للإرسال" else "Image ready to send",
+                                    fontSize = 12.sp,
+                                    color = DarkTextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        pendingImageBitmap = null
+                                        pendingImageBase64 = null
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, null, tint = DarkTextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    // Rounded Floating Input Container
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = ProCard,
+                        border = BorderStroke(1.dp, if (isRecordingAudio) CoralPrimary else ProCardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { imagePickerLauncher.launch("image/*") },
+                                enabled = !isLoading && !isRecordingAudio,
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = if (isArabic) "صورة" else "Image",
+                                    tint = DarkIconMuted,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    if (isRecordingAudio) {
+                                        stopAndSendAudio()
+                                    } else {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) startAudioRecording()
+                                        else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                enabled = !isLoading,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isRecordingAudio) CoralPrimary.copy(alpha = 0.22f) else Color.Transparent)
+                            ) {
+                                Icon(
+                                    imageVector = if (isRecordingAudio) Icons.Default.Stop else Icons.Default.Mic,
+                                    contentDescription = if (isArabic) "صوت" else "Voice",
+                                    tint = if (isRecordingAudio) CoralPrimary else DarkIconMuted,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (inputMessage.isEmpty()) {
+                                    Text(
+                                        text = when {
+                                            isRecordingAudio -> if (isArabic) "🎙️ جارٍ التسجيل... اضغط لإرسال الصوت" else "🎙️ Recording... tap stop"
+                                            isArabic -> "اسأل Tomato AI أو أرسل جدولك..."
+                                            else -> "Ask Tomato AI..."
+                                        },
+                                        fontSize = 14.sp,
+                                        color = if (isRecordingAudio) CoralPrimary else DarkTextSecondary.copy(alpha = 0.65f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = inputMessage,
+                                    onValueChange = { inputMessage = it },
+                                    textStyle = TextStyle(
+                                        color = DarkTextPrimary,
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp
+                                    ),
+                                    cursorBrush = SolidColor(CoralPrimary),
+                                    maxLines = 5,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                                    keyboardActions = KeyboardActions(
+                                        onSend = {
+                                            if (!isLoading) {
+                                                val txt = inputMessage.trim()
+                                                val imgB64 = pendingImageBase64
+                                                if (txt.isNotEmpty() || imgB64 != null) {
+                                                    inputMessage = ""
+                                                    pendingImageBase64 = null
+                                                    pendingImageBitmap = null
+                                                    if (imgB64 != null) {
+                                                        val p = txt.ifBlank {
+                                                            if (isArabic) "استخرج جميع الحصص أو المهام من هذه الصورة وجدولها كمهام بومودورو."
+                                                            else "Extract and schedule Pomodoro tasks from this image."
+                                                        }
+                                                        onSendMultimodalMessage(p, imgB64, "image/jpeg")
+                                                    } else {
+                                                        onSendMessage(txt)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("tomato_ai_message_input")
+                                )
+                            }
+
+                            // Dynamic Send / Stop-Generating Button
+                            val canSend = inputMessage.trim().isNotEmpty() || pendingImageBase64 != null
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isLoading -> CoralPrimary.copy(alpha = 0.22f)
+                                            canSend -> CoralPrimary
+                                            else -> DarkSurfaceVariant
+                                        }
+                                    )
+                                    .clickable(enabled = isLoading || canSend) {
+                                        if (isLoading) {
+                                            onStopGenerating()
+                                        } else {
+                                            val txt = inputMessage.trim()
+                                            val imgB64 = pendingImageBase64
+                                            inputMessage = ""
+                                            pendingImageBase64 = null
+                                            pendingImageBitmap = null
+                                            if (imgB64 != null) {
+                                                val p = txt.ifBlank {
+                                                    if (isArabic) "استخرج جميع الحصص أو المهام من هذه الصورة وجدولها كمهام بومودورو."
+                                                    else "Extract and schedule Pomodoro tasks from this image."
+                                                }
+                                                onSendMultimodalMessage(p, imgB64, "image/jpeg")
+                                            } else if (txt.isNotEmpty()) {
+                                                onSendMessage(txt)
+                                            }
+                                        }
+                                    }
+                                    .testTag("tomato_ai_send_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isLoading) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = if (isLoading) "Stop" else "Send",
+                                    tint = when {
+                                        isLoading -> CoralPrimary
+                                        canSend -> Color.White
+                                        else -> DarkIconMuted
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
+    }
+
+    // Saved Memory Rules Dialog
+    if (showMemoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showMemoryDialog = false },
+            containerColor = ProCard,
+            title = {
+                Text(
+                    text = if (isArabic) "🧠 القواعد المحفوظة في الذاكرة" else "🧠 Saved AI Memory Rules",
+                    color = DarkTextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                if (savedRules.isEmpty()) {
+                    Text(
+                        text = if (isArabic) "لا توجد قواعد محفوظة بعد. أخبر Tomato AI بتفضيلاتك (مثل: خصص 3 بومودورو للرياضيات) وسيحفظها تلقائياً." else "No saved rules yet.",
+                        color = DarkTextSecondary,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        savedRules.forEach { r ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ProBg,
+                                border = BorderStroke(1.dp, ProCardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "• $r",
+                                    color = DarkTextPrimary,
+                                    fontSize = 13.sp,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMemoryDialog = false }) {
+                    Text(if (isArabic) "إغلاق" else "Close", color = CoralPrimary)
+                }
+            },
+            dismissButton = {
+                if (savedRules.isNotEmpty()) {
+                    TextButton(onClick = {
+                        onClearSavedRules()
+                        showMemoryDialog = false
+                    }) {
+                        Text(if (isArabic) "مسح الكل" else "Clear All", color = DarkTextSecondary)
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun StarterActionCard(
+    emoji: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = ProCard,
+        border = BorderStroke(1.dp, ProCardBorder),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(text = emoji, fontSize = 20.sp)
+            Text(
+                text = title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = DarkTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = DarkTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveStatusIndicatorPill(statusText: String) {
+    val infinite = rememberInfiniteTransition(label = "live_status_pulse")
+    val pulseAlpha by infinite.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(650),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
+    Surface(
+        shape = RoundedCornerShape(99.dp),
+        color = ProCard,
+        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f))
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .alpha(pulseAlpha)
+                    .clip(CircleShape)
+                    .background(CoralPrimary)
+            )
+            Text(
+                text = statusText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = DarkTextSecondary
+            )
         }
     }
 }
@@ -1106,20 +1363,22 @@ private fun TomatoMessageBubble(
     message: TomatoChatMessage,
     isArabic: Boolean,
     onEditApiKey: () -> Unit,
+    onCopyText: (String) -> Unit = {},
+    onRegenerate: () -> Unit = {},
     onUndoAction: () -> Unit = {},
     onConfirmPreview: () -> Unit = {},
     onCancelPreview: () -> Unit = {}
 ) {
     val alignment = if (message.isUser) Alignment.End else Alignment.Start
     val bubbleBg = when {
-        message.isUser -> CoralPrimary
+        message.isUser -> Color(0xFF2B1616)
         message.isError -> Color(0xFF2B1618)
-        else -> DarkSurface
+        else -> ProCard
     }
     val borderColor = when {
-        message.isUser -> CoralPrimary
+        message.isUser -> CoralPrimary.copy(alpha = 0.45f)
         message.isError -> Color(0xFFEF4444).copy(alpha = 0.6f)
-        else -> DarkOutline
+        else -> ProCardBorder
     }
 
     Column(
@@ -1128,17 +1387,21 @@ private fun TomatoMessageBubble(
     ) {
         Surface(
             shape = RoundedCornerShape(
-                topStart = 14.dp,
-                topEnd = 14.dp,
-                bottomStart = if (message.isUser) 14.dp else 4.dp,
-                bottomEnd = if (message.isUser) 4.dp else 14.dp
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (message.isUser) 18.dp else 4.dp,
+                bottomEnd = if (message.isUser) 4.dp else 18.dp
             ),
             color = bubbleBg,
             border = BorderStroke(1.dp, borderColor),
-            modifier = Modifier.widthIn(max = 520.dp)
+            modifier = if (message.isUser) {
+                Modifier.widthIn(max = 320.dp)
+            } else {
+                Modifier.fillMaxWidth(0.95f)
+            }
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (!message.isUser) {
@@ -1156,15 +1419,14 @@ private fun TomatoMessageBubble(
                     }
                 }
 
-                // Autonomous Tool Execution Badges
                 if (message.executedActions.isNotEmpty()) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(ForestEmerald.copy(alpha = 0.12f))
-                            .border(1.dp, ForestEmerald.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                            .border(1.dp, ForestEmerald.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                     ) {
                         message.executedActions.forEach { actionSummary ->
@@ -1197,105 +1459,80 @@ private fun TomatoMessageBubble(
                         markdown = message.text,
                         color = DarkTextPrimary,
                         fontSize = 14.sp,
-                        lineHeight = 20.sp
+                        lineHeight = 21.sp
                     )
                 }
 
-                // Interactive Action Preview Card (Confirm / Cancel)
+                // Upgraded Structured Action Preview Card
                 message.pendingPreview?.let { preview ->
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(DarkSurfaceVariant)
-                            .border(1.dp, CoralPrimary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                            .padding(10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ProBg,
+                        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = preview.title,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CoralPrimary
-                        )
-                        preview.items.forEach { item ->
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(12.dp)
+                        ) {
                             Text(
-                                text = item,
-                                fontSize = 12.sp,
-                                color = DarkTextPrimary
+                                text = preview.title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = CoralPrimary
                             )
-                        }
-                        when (preview.status) {
-                            TomatoPendingActionStatus.PENDING -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                            preview.items.forEach { item ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = ProCard,
+                                    border = BorderStroke(1.dp, ProCardBorder),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    OutlinedButton(
-                                        onClick = onCancelPreview,
-                                        border = BorderStroke(1.dp, DarkOutline),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(text = if (isArabic) "إلغاء" else "Cancel", color = DarkTextSecondary, fontSize = 12.sp)
-                                    }
-                                    Button(
-                                        onClick = onConfirmPreview,
-                                        colors = ButtonDefaults.buttonColors(containerColor = ForestEmerald, contentColor = Color.White),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(text = if (isArabic) "تأكيد" else "Confirm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
+                                    Text(
+                                        text = item,
+                                        fontSize = 12.sp,
+                                        color = DarkTextPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
                                 }
                             }
-                            TomatoPendingActionStatus.CONFIRMED -> {
-                                Text(
-                                    text = if (isArabic) "✅ تم التأكيد والتنفيذ" else "✅ Confirmed & Executed",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ForestEmerald
-                                )
-                            }
-                            TomatoPendingActionStatus.CANCELLED -> {
-                                Text(
-                                    text = if (isArabic) "❌ تم الإلغاء" else "❌ Cancelled",
-                                    fontSize = 12.sp,
-                                    color = DarkTextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 1-Tap Undo Button under AI response
-                if (!message.isUser && (message.canUndo || message.undoDone)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        if (message.undoDone) {
-                            Text(
-                                text = if (isArabic) "↩️ تم التراجع" else "↩️ Undone",
-                                fontSize = 11.sp,
-                                color = DarkTextSecondary
-                            )
-                        } else {
-                            TextButton(
-                                onClick = onUndoAction,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    tint = CoralPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = if (isArabic) "تراجع (Undo)" else "Undo",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = CoralPrimary
-                                )
+                            when (preview.status) {
+                                TomatoPendingActionStatus.PENDING -> {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onCancelPreview,
+                                            border = BorderStroke(1.dp, ProCardBorder),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(if (isArabic) "إلغاء" else "Cancel", color = DarkTextSecondary, fontSize = 12.sp)
+                                        }
+                                        Button(
+                                            onClick = onConfirmPreview,
+                                            colors = ButtonDefaults.buttonColors(containerColor = ForestEmerald, contentColor = Color.White),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(if (isArabic) "تأكيد" else "Confirm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                                TomatoPendingActionStatus.CONFIRMED -> {
+                                    Text(
+                                        text = if (isArabic) "✅ تم التأكيد والتنفيذ" else "✅ Confirmed & Executed",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = ForestEmerald
+                                    )
+                                }
+                                TomatoPendingActionStatus.CANCELLED -> {
+                                    Text(
+                                        text = if (isArabic) "❌ تم الإلغاء" else "❌ Cancelled",
+                                        fontSize = 12.sp,
+                                        color = DarkTextSecondary
+                                    )
+                                }
                             }
                         }
                     }
@@ -1306,19 +1543,81 @@ private fun TomatoMessageBubble(
                         onClick = onEditApiKey,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = null,
-                            tint = CoralPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Outlined.Key, null, tint = CoralPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (isArabic) "تحديث مفتاح API" else "Update API Key",
                             fontSize = 12.sp,
                             color = CoralPrimary,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                }
+
+                // Subtle AI Footer: Model Badge + Copy + Regenerate + Undo
+                if (!message.isUser && !message.isStreaming && message.text.isNotBlank()) {
+                    HorizontalDivider(color = ProCardBorder.copy(alpha = 0.7f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = message.answeredByModel ?: "⚡ Gemini",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = DarkTextSecondary
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { onCopyText(message.text) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = if (isArabic) "نسخ" else "Copy",
+                                    tint = DarkIconMuted,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onRegenerate,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = if (isArabic) "إعادة" else "Regenerate",
+                                    tint = DarkIconMuted,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            if (message.canUndo) {
+                                Surface(
+                                    shape = RoundedCornerShape(99.dp),
+                                    color = CoralPrimary.copy(alpha = 0.14f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .clickable(onClick = onUndoAction)
+                                ) {
+                                    Text(
+                                        text = if (isArabic) "تراجع" else "Undo",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = CoralPrimary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            } else if (message.undoDone) {
+                                Text(
+                                    text = if (isArabic) "تم التراجع" else "Undone",
+                                    fontSize = 10.sp,
+                                    color = DarkTextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             }

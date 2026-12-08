@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.DiscoveredGeminiModel
 import com.example.ai.EnergyPatternTracker
 import com.example.ai.TomatoAiMemoryStore
 import com.example.ai.TomatoAiService
@@ -129,6 +130,11 @@ data class MainUiState(
     val mascotState: LivingTomatoUiState = LivingTomatoUiState(),
     val tomatoAiApiKey: String = "",
     val tomatoAiSelectedModel: TomatoGeminiModel = TomatoGeminiModel.FLASH_2_5,
+    val tomatoAiSelectedModelId: String = TomatoAiService.ADAPTIVE_MODEL_ID,
+    val tomatoAiAvailableModels: List<DiscoveredGeminiModel> = emptyList(),
+    val tomatoAiIsRefreshingModels: Boolean = false,
+    val tomatoAiLiveStatus: String? = null,
+    val tomatoAiSavedRules: List<String> = emptyList(),
     val tomatoAiMessages: List<TomatoChatMessage> = emptyList(),
     val tomatoAiIsLoading: Boolean = false,
     val timer: TimerUiState = TimerUiState(),
@@ -167,6 +173,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     private var timerJob: Job? = null
     private var cloudPushJob: Job? = null
+    private var tomatoAiJob: Job? = null
     private var hasDismissedAllFilesPromptThisSession: Boolean = false
     private var lastDeletedTask: TaskItem? = null
     private val aiUndoSnapshots = mutableMapOf<String, AppBackupState>()
@@ -179,13 +186,23 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         val greetingDismissed = UserProfileManager.isGreetingDismissedToday(appContext)
         val floatingMascot = appContext.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean("floating_mascot_enabled", true)
+        val cachedModels = TomatoAiService.getCachedDiscoveredModels(appContext)
+        val savedModelId = TomatoAiService.getSavedModelId(appContext)
+        val savedRules = TomatoAiMemoryStore.getRules(appContext)
+        val savedKey = TomatoAiService.getSavedApiKey(appContext)
         _uiState.update {
             it.copy(
                 userProfile = initialProfile,
                 hasCompletedOnboarding = initialProfile.hasCompletedOnboarding,
                 isGreetingBannerDismissedToday = greetingDismissed,
-                isFloatingMascotEnabled = floatingMascot
+                isFloatingMascotEnabled = floatingMascot,
+                tomatoAiSelectedModelId = savedModelId,
+                tomatoAiAvailableModels = cachedModels,
+                tomatoAiSavedRules = savedRules
             )
+        }
+        if (savedKey.isNotBlank()) {
+            refreshAvailableGeminiModels()
         }
 
         viewModelScope.launch {
@@ -2020,20 +2037,85 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        if (clean.isNotBlank()) {
+            refreshAvailableGeminiModels()
+        }
     }
 
-    fun selectTomatoAiModel(model: TomatoGeminiModel) {
-        TomatoAiService.saveSelectedModel(appContext, model)
+    fun refreshAvailableGeminiModels() {
+        val key = _uiState.value.tomatoAiApiKey.ifBlank { TomatoAiService.getSavedApiKey(appContext) }
+        if (key.isBlank() || _uiState.value.tomatoAiIsRefreshingModels) return
+        _uiState.update { it.copy(tomatoAiIsRefreshingModels = true) }
+        viewModelScope.launch {
+            val result = TomatoAiService.fetchAndCacheAvailableModels(appContext, key)
+            val models = result.getOrElse { TomatoAiService.getCachedDiscoveredModels(appContext) }
+            _uiState.update {
+                it.copy(
+                    tomatoAiAvailableModels = models,
+                    tomatoAiIsRefreshingModels = false
+                )
+            }
+        }
+    }
+
+    fun selectTomatoAiModelId(modelId: String) {
+        val clean = modelId.trim().removePrefix("models/").ifBlank { TomatoAiService.ADAPTIVE_MODEL_ID }
+        TomatoAiService.saveSelectedModelId(appContext, clean)
         val now = System.currentTimeMillis()
-        _uiState.update { it.copy(tomatoAiSelectedModel = model) }
+        _uiState.update {
+            it.copy(
+                tomatoAiSelectedModelId = clean,
+                tomatoAiSelectedModel = TomatoGeminiModel.fromModelId(clean)
+            )
+        }
         commitData { data ->
             data.copy(
                 settings = data.settings.copy(
-                    geminiModelId = model.modelId,
+                    geminiModelId = clean,
                     settingsUpdatedAt = now
                 )
             )
         }
+    }
+
+    fun selectTomatoAiModel(model: TomatoGeminiModel) {
+        selectTomatoAiModelId(model.modelId)
+    }
+
+    fun clearAllSavedAiRules() {
+        TomatoAiMemoryStore.clearRules(appContext)
+        _uiState.update { it.copy(tomatoAiSavedRules = emptyList()) }
+    }
+
+    fun stopTomatoAiGeneration() {
+        tomatoAiJob?.cancel()
+        tomatoAiJob = null
+        _uiState.update { state ->
+            state.copy(
+                tomatoAiIsLoading = false,
+                tomatoAiLiveStatus = null,
+                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                    if (m.isStreaming) {
+                        m.copy(
+                            isStreaming = false,
+                            text = m.text.ifBlank { "تم إيقاف التوليد." }
+                        )
+                    } else m
+                }
+            )
+        }
+    }
+
+    fun regenerateAiMessage(messageId: String) {
+        if (_uiState.value.tomatoAiIsLoading) return
+        val msgs = _uiState.value.tomatoAiMessages
+        val aiIndex = msgs.indexOfFirst { it.id == messageId }
+        if (aiIndex <= 0) return
+        val prevUserMsg = msgs.subList(0, aiIndex).lastOrNull { it.isUser } ?: return
+        val userIdx = msgs.lastIndexOf(prevUserMsg)
+        val trimmedHistory = msgs.subList(0, userIdx)
+        _uiState.update { it.copy(tomatoAiMessages = trimmedHistory) }
+        sendTomatoAiMultimodalMessage(userText = prevUserMsg.text)
     }
 
     fun clearTomatoAiChat() {
@@ -2056,7 +2138,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         val apiKey = _uiState.value.tomatoAiApiKey.ifBlank {
             TomatoAiService.getSavedApiKey(appContext)
         }
-        val selectedModel = _uiState.value.tomatoAiSelectedModel
+        val selectedModelId = _uiState.value.tomatoAiSelectedModelId
+        val availableModels = _uiState.value.tomatoAiAvailableModels
         val historyBefore = _uiState.value.tomatoAiMessages
         val snapshotBefore = _uiState.value.data
         val userMsg = TomatoChatMessage(
@@ -2076,21 +2159,27 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(
                 tomatoAiMessages = it.tomatoAiMessages + userMsg + streamingPlaceholder,
-                tomatoAiIsLoading = true
+                tomatoAiIsLoading = true,
+                tomatoAiLiveStatus = "جاري التحليل..."
             )
         }
         tomatoController.trigger(TomatoState.THINKING_AI)
 
-        viewModelScope.launch {
+        tomatoAiJob?.cancel()
+        tomatoAiJob = viewModelScope.launch {
             try {
                 val result = TomatoAiService.sendMultimodalMessageWithTools(
                     apiKey = apiKey,
-                    selectedModelId = selectedModel.modelId,
+                    selectedModelId = selectedModelId,
                     conversationHistory = historyBefore,
                     userMessage = cleanText,
                     inlineDataBase64 = inlineDataBase64,
                     inlineMimeType = inlineMimeType,
                     executor = this@FocusTodoViewModel,
+                    availableModels = availableModels,
+                    onStatusUpdate = { statusText ->
+                        _uiState.update { it.copy(tomatoAiLiveStatus = statusText) }
+                    },
                     onStreamingText = { partialText ->
                         _uiState.update { state ->
                             state.copy(
@@ -2107,12 +2196,15 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                         if (finalMsg.canUndo) {
                             aiUndoSnapshots[finalMsg.id] = snapshotBefore
                         }
+                        val refreshedRules = TomatoAiMemoryStore.getRules(appContext)
                         _uiState.update { state ->
                             state.copy(
                                 tomatoAiMessages = state.tomatoAiMessages.map { m ->
                                     if (m.id == streamingId) finalMsg else m
                                 },
-                                tomatoAiIsLoading = false
+                                tomatoAiIsLoading = false,
+                                tomatoAiLiveStatus = null,
+                                tomatoAiSavedRules = refreshedRules
                             )
                         }
                         if (_uiState.value.mascotState.state == TomatoState.THINKING_AI) {
@@ -2137,7 +2229,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                                 tomatoAiMessages = state.tomatoAiMessages.map { m ->
                                     if (m.id == streamingId) errMsg else m
                                 },
-                                tomatoAiIsLoading = false
+                                tomatoAiIsLoading = false,
+                                tomatoAiLiveStatus = null
                             )
                         }
                         tomatoController.trigger(TomatoState.SAD_MELT, force = true)
@@ -2158,7 +2251,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                         tomatoAiMessages = state.tomatoAiMessages.map { m ->
                             if (m.id == streamingId) errMsg else m
                         },
-                        tomatoAiIsLoading = false
+                        tomatoAiIsLoading = false,
+                        tomatoAiLiveStatus = null
                     )
                 }
                 tomatoController.trigger(TomatoState.SAD_MELT, force = true)

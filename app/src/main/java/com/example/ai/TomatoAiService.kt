@@ -47,6 +47,7 @@ data class TomatoChatMessage(
     val isStreaming: Boolean = false,
     val canUndo: Boolean = false,
     val undoDone: Boolean = false,
+    val answeredByModel: String? = null,
     val pendingPreview: TomatoPendingActionPreview? = null,
     val timestampMillis: Long = System.currentTimeMillis()
 )
@@ -258,6 +259,19 @@ object EnergyPatternTracker {
     }
 }
 
+enum class TomatoModelTier(val badgePrefix: String, val labelAr: String, val labelEn: String) {
+    LITE("🪶", "خفيف وسريع (Lite)", "Fast & Lite"),
+    FLASH("⚡", "متوازن (Flash)", "Balanced Flash"),
+    PRO("🧠", "عميق (Pro)", "Deep Pro")
+}
+
+data class DiscoveredGeminiModel(
+    val modelId: String,
+    val displayName: String,
+    val tier: TomatoModelTier,
+    val shortBadge: String
+)
+
 enum class TomatoGeminiModel(
     val modelId: String,
     val shortBadge: String,
@@ -293,6 +307,8 @@ enum class TomatoGeminiModel(
 object TomatoAiService {
     const val PREF_GEMINI_API_KEY = "tomato_ai_gemini_api_key"
     const val PREF_GEMINI_MODEL = "tomato_ai_selected_model"
+    const val PREF_DISCOVERED_MODELS = "tomato_ai_discovered_models_json"
+    const val ADAPTIVE_MODEL_ID = "adaptive"
     const val MODEL_NAME = "gemini-2.5-flash"
 
     fun getSavedApiKey(context: Context): String {
@@ -305,29 +321,157 @@ object TomatoAiService {
         prefs.edit().putString(PREF_GEMINI_API_KEY, apiKey.trim()).commit()
     }
 
+    fun getSavedModelId(context: Context): String {
+        val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(PREF_GEMINI_MODEL, ADAPTIVE_MODEL_ID)?.trim().orEmpty()
+        return raw.ifBlank { ADAPTIVE_MODEL_ID }.removePrefix("models/")
+    }
+
+    fun saveSelectedModelId(context: Context, modelId: String) {
+        val clean = modelId.trim().removePrefix("models/").ifBlank { ADAPTIVE_MODEL_ID }
+        val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(PREF_GEMINI_MODEL, clean).commit()
+    }
+
     fun getSavedModel(context: Context): TomatoGeminiModel {
         val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(PREF_GEMINI_MODEL, TomatoGeminiModel.FLASH_2_5.modelId)
         val resolved = TomatoGeminiModel.fromModelId(raw)
-        if (raw != resolved.modelId) {
+        if (raw != resolved.modelId && raw != ADAPTIVE_MODEL_ID) {
             prefs.edit().putString(PREF_GEMINI_MODEL, resolved.modelId).commit()
         }
         return resolved
     }
 
     fun saveSelectedModel(context: Context, model: TomatoGeminiModel) {
-        val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
-        prefs.edit().putString(PREF_GEMINI_MODEL, model.modelId).commit()
+        saveSelectedModelId(context, model.modelId)
+    }
+
+    fun getCachedDiscoveredModels(context: Context): List<DiscoveredGeminiModel> {
+        return try {
+            val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PREF_DISCOVERED_MODELS, null)
+            if (raw.isNullOrBlank()) return defaultFallbackModels()
+            val arr = JSONArray(raw)
+            val list = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val id = obj.optString("modelId", "").trim().removePrefix("models/")
+                if (id.isEmpty()) return@mapNotNull null
+                val displayName = obj.optString("displayName", id)
+                val tier = runCatching {
+                    TomatoModelTier.valueOf(obj.optString("tier", TomatoModelTier.FLASH.name))
+                }.getOrDefault(classifyTier(id))
+                val shortBadge = obj.optString("shortBadge", "${tier.badgePrefix} ${id.removePrefix("gemini-")}")
+                DiscoveredGeminiModel(id, displayName, tier, shortBadge)
+            }
+            list.ifEmpty { defaultFallbackModels() }
+        } catch (_: Exception) {
+            defaultFallbackModels()
+        }
+    }
+
+    private fun defaultFallbackModels(): List<DiscoveredGeminiModel> = listOf(
+        DiscoveredGeminiModel("gemini-2.5-flash", "Gemini 2.5 Flash", TomatoModelTier.FLASH, "⚡ 2.5 Flash"),
+        DiscoveredGeminiModel("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", TomatoModelTier.LITE, "🪶 2.5 Flash-Lite"),
+        DiscoveredGeminiModel("gemini-2.5-pro", "Gemini 2.5 Pro", TomatoModelTier.PRO, "🧠 2.5 Pro")
+    )
+
+    private fun classifyTier(cleanId: String): TomatoModelTier = when {
+        cleanId.contains("lite", ignoreCase = true) -> TomatoModelTier.LITE
+        cleanId.contains("pro", ignoreCase = true) -> TomatoModelTier.PRO
+        else -> TomatoModelTier.FLASH
+    }
+
+    suspend fun fetchAndCacheAvailableModels(
+        context: Context,
+        apiKey: String
+    ): Result<List<DiscoveredGeminiModel>> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.success(getCachedDiscoveredModels(context))
+        }
+        try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey")
+            val conn = (url.openConnection() as HttpsURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+            }
+            try {
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    return@withContext Result.success(getCachedDiscoveredModels(context))
+                }
+                val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                val root = JSONObject(body)
+                val arr = root.optJSONArray("models") ?: JSONArray()
+                val discovered = mutableListOf<DiscoveredGeminiModel>()
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val rawName = m.optString("name", "")
+                    val cleanId = rawName.removePrefix("models/").trim()
+                    if (!cleanId.contains("gemini", ignoreCase = true)) continue
+                    // Skip non-text-chat specialized models
+                    if (cleanId.contains("embedding", ignoreCase = true) ||
+                        cleanId.contains("tts", ignoreCase = true) ||
+                        cleanId.contains("image", ignoreCase = true) ||
+                        cleanId.contains("robotics", ignoreCase = true)
+                    ) continue
+                    val methods = m.optJSONArray("supportedGenerationMethods") ?: continue
+                    val supportsGen = (0 until methods.length()).any {
+                        methods.optString(it).equals("generateContent", ignoreCase = true)
+                    }
+                    if (!supportsGen) continue
+
+                    val tier = classifyTier(cleanId)
+                    val displayName = m.optString("displayName", cleanId).ifBlank { cleanId }
+                    val shortName = cleanId.removePrefix("gemini-").take(22)
+                    discovered.add(
+                        DiscoveredGeminiModel(
+                            modelId = cleanId,
+                            displayName = displayName,
+                            tier = tier,
+                            shortBadge = "${tier.badgePrefix} $shortName"
+                        )
+                    )
+                }
+                val sorted = discovered
+                    .distinctBy { it.modelId }
+                    .sortedWith(compareBy<DiscoveredGeminiModel> { it.tier.ordinal }.thenByDescending { it.modelId })
+                if (sorted.isNotEmpty()) {
+                    val jsonArr = JSONArray().apply {
+                        sorted.forEach { item ->
+                            put(
+                                JSONObject()
+                                    .put("modelId", item.modelId)
+                                    .put("displayName", item.displayName)
+                                    .put("tier", item.tier.name)
+                                    .put("shortBadge", item.shortBadge)
+                            )
+                        }
+                    }
+                    context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit().putString(PREF_DISCOVERED_MODELS, jsonArr.toString()).apply()
+                    Result.success(sorted)
+                } else {
+                    Result.success(getCachedDiscoveredModels(context))
+                }
+            } finally {
+                conn.disconnect()
+            }
+        } catch (_: Exception) {
+            Result.success(getCachedDiscoveredModels(context))
+        }
     }
 
     fun buildEndpointUrl(modelId: String, apiKey: String): String {
-        val resolvedModel = TomatoGeminiModel.fromModelId(modelId).modelId.removePrefix("models/")
-        return "https://generativelanguage.googleapis.com/v1beta/models/$resolvedModel:generateContent?key=${apiKey.trim()}"
+        val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { MODEL_NAME }
+        return "https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:generateContent?key=${apiKey.trim()}"
     }
 
     fun buildStreamEndpointUrl(modelId: String, apiKey: String): String {
-        val resolvedModel = TomatoGeminiModel.fromModelId(modelId).modelId.removePrefix("models/")
-        return "https://generativelanguage.googleapis.com/v1beta/models/$resolvedModel:streamGenerateContent?alt=sse&key=${apiKey.trim()}"
+        val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { MODEL_NAME }
+        return "https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:streamGenerateContent?alt=sse&key=${apiKey.trim()}"
     }
 
     fun buildLiveAppContextPrompt(
@@ -1138,10 +1282,12 @@ object TomatoAiService {
 
     suspend fun sendMessageWithAutonomousTools(
         apiKey: String,
-        selectedModelId: String = MODEL_NAME,
+        selectedModelId: String = ADAPTIVE_MODEL_ID,
         conversationHistory: List<TomatoChatMessage>,
         userMessage: String,
         executor: TomatoToolExecutor,
+        availableModels: List<DiscoveredGeminiModel> = defaultFallbackModels(),
+        onStatusUpdate: (String) -> Unit = {},
         onStreamingText: (String) -> Unit = {}
     ): Result<TomatoChatMessage> = sendMultimodalMessageWithTools(
         apiKey = apiKey,
@@ -1151,24 +1297,79 @@ object TomatoAiService {
         inlineDataBase64 = null,
         inlineMimeType = null,
         executor = executor,
+        availableModels = availableModels,
+        onStatusUpdate = onStatusUpdate,
         onStreamingText = onStreamingText
     )
 
+    fun resolveModelFallbackChain(
+        selectedModelId: String,
+        userMessage: String,
+        inlineMimeType: String?,
+        availableModels: List<DiscoveredGeminiModel>
+    ): List<DiscoveredGeminiModel> {
+        val pool = availableModels.ifEmpty { defaultFallbackModels() }
+        val cleanSelected = selectedModelId.trim().removePrefix("models/")
+
+        val proModels = pool.filter { it.tier == TomatoModelTier.PRO }
+        val flashModels = pool.filter { it.tier == TomatoModelTier.FLASH }
+        val liteModels = pool.filter { it.tier == TomatoModelTier.LITE }
+
+        if (cleanSelected.equals(ADAPTIVE_MODEL_ID, ignoreCase = true) || cleanSelected.isBlank()) {
+            val lower = userMessage.lowercase(Locale.ENGLISH)
+            val isDeep = lower.contains("تخربق") ||
+                lower.contains("تقرير") ||
+                lower.contains("weekly") ||
+                lower.contains("audit") ||
+                lower.contains("خطة") ||
+                lower.contains("نظم") ||
+                lower.contains("قسّم") ||
+                lower.contains("break") ||
+                userMessage.length >= 160
+            val isFast = inlineMimeType == null &&
+                !isDeep &&
+                userMessage.length <= 45 &&
+                !lower.contains("جدول") &&
+                !lower.contains("موعد") &&
+                !lower.contains("schedule")
+
+            return when {
+                isDeep -> (proModels + flashModels + liteModels).distinctBy { it.modelId }
+                isFast -> (liteModels + flashModels + proModels).distinctBy { it.modelId }
+                else -> (flashModels + proModels + liteModels).distinctBy { it.modelId }
+            }
+        }
+
+        val chosen = pool.find { it.modelId.equals(cleanSelected, ignoreCase = true) }
+            ?: DiscoveredGeminiModel(
+                modelId = cleanSelected,
+                displayName = cleanSelected,
+                tier = classifyTier(cleanSelected),
+                shortBadge = "${classifyTier(cleanSelected).badgePrefix} ${cleanSelected.removePrefix("gemini-").take(22)}"
+            )
+        val fallbackRest = (proModels + flashModels + liteModels).filterNot {
+            it.modelId.equals(chosen.modelId, ignoreCase = true)
+        }
+        return listOf(chosen) + fallbackRest
+    }
+
     suspend fun sendMultimodalMessageWithTools(
         apiKey: String,
-        selectedModelId: String = MODEL_NAME,
+        selectedModelId: String = ADAPTIVE_MODEL_ID,
         conversationHistory: List<TomatoChatMessage>,
         userMessage: String,
         inlineDataBase64: String? = null,
         inlineMimeType: String? = null,
         executor: TomatoToolExecutor,
+        availableModels: List<DiscoveredGeminiModel> = defaultFallbackModels(),
+        onStatusUpdate: (String) -> Unit = {},
         onStreamingText: (String) -> Unit = {}
     ): Result<TomatoChatMessage> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("يرجى إدخال مفتاح Gemini API أولاً."))
         }
-        val activeModelId = TomatoGeminiModel.fromModelId(selectedModelId).modelId
+        val modelChain = resolveModelFallbackChain(selectedModelId, userMessage, inlineMimeType, availableModels)
 
         try {
             val contents = JSONArray()
@@ -1208,12 +1409,14 @@ object TomatoAiService {
             val allExecutedSummaries = mutableListOf<String>()
             var pendingPreview: TomatoPendingActionPreview? = null
             var hasMutatedDb = false
+            var answeredByModelBadge: String? = null
             var finalReplyText = ""
             var loopCount = 0
             val maxToolLoops = 5
 
             while (loopCount < maxToolLoops) {
                 loopCount++
+                onStatusUpdate(if (loopCount == 1) "جاري التحليل..." else "جاري إعداد الرد...")
                 val (currentState, currentTimer) = executor.getCurrentStateSnapshot()
                 val energyPattern = executor.getEnergyPatternSummary()
                 val systemPrompt = buildLiveAppContextPrompt(
@@ -1243,15 +1446,16 @@ object TomatoAiService {
                 }
 
                 val streamedAccum = StringBuilder()
-                val responseJson = executeStreamRequestWithRetry(
+                val (responseJson, usedModel) = executeStreamRequestWithRetry(
                     apiKey = cleanKey,
-                    primaryModelId = activeModelId,
+                    modelChain = modelChain,
                     payload = requestPayload,
                     onTextDelta = { delta ->
                         streamedAccum.append(delta)
                         onStreamingText(streamedAccum.toString())
                     }
                 )
+                answeredByModelBadge = usedModel.shortBadge
 
                 val candidates = responseJson.optJSONArray("candidates")
                 if (candidates == null || candidates.length() == 0) {
@@ -1335,6 +1539,17 @@ object TomatoAiService {
                 // Execute tool calls immediately (with self-correction validation)
                 val responseParts = JSONArray()
                 for (call in functionCalls) {
+                    onStatusUpdate(
+                        when (call.name) {
+                            "search_tasks" -> "جاري فحص جدولك..."
+                            "addTask", "addTasks" -> "جاري إضافة المهام..."
+                            "updateTask", "updateTasks" -> "جاري تحديث المهام..."
+                            "save_user_rule" -> "جاري حفظ القاعدة..."
+                            "get_weekly_audit_data" -> "جاري إعداد التقرير الأسبوعي..."
+                            "carry_over_unfinished" -> "جاري ترحيل البومودوروات المتبقية..."
+                            else -> "جاري تنفيذ الإجراء..."
+                        }
+                    )
                     val execResult = dispatchToolCall(call, executor)
                     val isMutating = call.name in MUTATING_TOOL_NAMES &&
                         execResult.resultJson.optString("status") != "validation_error" &&
@@ -1378,6 +1593,7 @@ object TomatoAiService {
                     text = finalReplyText,
                     executedActions = allExecutedSummaries,
                     canUndo = hasMutatedDb,
+                    answeredByModel = answeredByModelBadge,
                     pendingPreview = pendingPreview
                 )
             )
@@ -1426,24 +1642,56 @@ object TomatoAiService {
             when (c.name) {
                 "deleteTask" -> {
                     val id = c.args.optString("task_id").ifBlank { c.args.optString("taskId") }
-                    val title = tasksById[id]?.title ?: id
-                    out.add("🗑️ حذف المهمة: $title")
+                    val task = tasksById[id]
+                    val title = task?.title ?: id
+                    val timePart = task?.reminderTime?.let { " • ⏰ $it" }.orEmpty()
+                    val pomPart = task?.estimatedPomodoros?.let { " • 🍅 $it" }.orEmpty()
+                    out.add("🗑️ حذف: $title$timePart$pomPart")
                 }
                 "deleteTasks" -> {
                     val ids = c.args.optJSONArray("task_ids")
-                    val count = ids?.length() ?: 0
-                    out.add("🗑️ حذف $count مهام محددة")
+                    val len = ids?.length() ?: 0
+                    for (i in 0 until len) {
+                        val id = ids?.optString(i).orEmpty()
+                        val task = tasksById[id]
+                        if (task != null) {
+                            val timePart = task.reminderTime?.let { " • ⏰ $it" }.orEmpty()
+                            out.add("🗑️ حذف: ${task.title}$timePart • 🍅 ${task.estimatedPomodoros}")
+                        }
+                    }
+                    if (out.isEmpty()) out.add("🗑️ حذف $len مهام محددة")
                 }
                 "updateTasks" -> {
-                    val count = c.args.optJSONArray("updates")?.length() ?: 0
-                    out.add("✏️ تعديل $count مهام دفعة واحدة")
+                    val updates = c.args.optJSONArray("updates")
+                    val len = updates?.length() ?: 0
+                    for (i in 0 until len) {
+                        val u = updates?.optJSONObject(i) ?: continue
+                        val id = u.optString("task_id").ifBlank { u.optString("taskId") }
+                        val title = u.optString("newTitle").ifBlank { tasksById[id]?.title ?: id }
+                        val timePart = u.optString("reminderTime").takeIf { it.isNotBlank() && it != "null" }?.let { " • ⏰ $it" }.orEmpty()
+                        val pomPart = if (u.has("estimatedPomodoros") && !u.isNull("estimatedPomodoros")) " • 🍅 ${u.optInt("estimatedPomodoros")}" else ""
+                        out.add("✏️ تعديل: $title$timePart$pomPart")
+                    }
                 }
                 "addTasks" -> {
-                    val count = c.args.optJSONArray("tasks")?.length() ?: 0
-                    out.add("➕ إضافة $count مهام جديدة")
+                    val tasks = c.args.optJSONArray("tasks")
+                    val len = tasks?.length() ?: 0
+                    for (i in 0 until len) {
+                        val t = tasks?.optJSONObject(i) ?: continue
+                        val title = t.optString("title", "مهمة")
+                        val timePart = t.optString("reminderTime").takeIf { it.isNotBlank() && it != "null" }?.let { " • ⏰ $it" }.orEmpty()
+                        val poms = t.optInt("estimatedPomodoros", 1).coerceIn(1, 20)
+                        out.add("➕ $title$timePart • 🍅 $poms")
+                    }
                 }
                 "reschedule_missed_tasks" -> {
-                    out.add("📅 إعادة جدولة جميع المهام المتأخرة")
+                    val today = DateUtils.epochDayFromMillis(System.currentTimeMillis())
+                    val overdue = state.tasks.filter { !it.isCompleted && it.dueDateEpochDay != null && it.dueDateEpochDay < today }
+                    overdue.take(6).forEach { t ->
+                        out.add("📅 إعادة جدولة: ${t.title} • 🍅 ${t.estimatedPomodoros}")
+                    }
+                    if (overdue.size > 6) out.add("... و${overdue.size - 6} مهام أخرى")
+                    if (overdue.isEmpty()) out.add("📅 إعادة جدولة جميع المهام المتأخرة")
                 }
                 else -> out.add("⚡ تنفيذ: ${c.name}")
             }
@@ -1884,33 +2132,32 @@ object TomatoAiService {
 
     private suspend fun executeStreamRequestWithRetry(
         apiKey: String,
-        primaryModelId: String,
+        modelChain: List<DiscoveredGeminiModel>,
         payload: JSONObject,
         onTextDelta: (String) -> Unit
-    ): JSONObject {
-        val fallbackModelId = TomatoGeminiModel.FLASH_LITE_2_5.modelId
-        var currentModel = primaryModelId
+    ): Pair<JSONObject, DiscoveredGeminiModel> {
+        val chain = modelChain.ifEmpty { defaultFallbackModels() }
         var lastError: Exception? = null
 
-        // Retry up to 2 times with exponential backoff (1.5s, 3.0s) on 503/429, then fallback to flash-lite
-        val modelsToTry = if (primaryModelId != fallbackModelId) {
-            listOf(primaryModelId, primaryModelId, primaryModelId, fallbackModelId)
-        } else {
-            listOf(primaryModelId, primaryModelId, primaryModelId)
-        }
-
-        for ((attempt, model) in modelsToTry.withIndex()) {
-            currentModel = model
-            try {
-                return executeStreamRequest(apiKey, currentModel, payload, onTextDelta)
-            } catch (e: RetryableGeminiHttpException) {
-                lastError = e
-                if ((e.statusCode == 503 || e.statusCode == 429) && attempt < modelsToTry.lastIndex) {
-                    val backoffMs = if (attempt == 0) 1500L else 3000L
-                    kotlinx.coroutines.delay(backoffMs)
-                    continue
+        for (model in chain) {
+            for (attempt in 0..2) {
+                try {
+                    val json = executeStreamRequest(apiKey, model.modelId, payload, onTextDelta)
+                    return json to model
+                } catch (e: RetryableGeminiHttpException) {
+                    lastError = e
+                    if (e.statusCode == 404) {
+                        // Model not found / deprecated: skip immediately to next verified model in chain
+                        break
+                    }
+                    if ((e.statusCode == 429 || e.statusCode == 503) && attempt < 2) {
+                        val backoffMs = if (attempt == 0) 1500L else 3000L
+                        kotlinx.coroutines.delay(backoffMs)
+                        continue
+                    }
+                    // Exhausted retries for this model: fall back to next model in chain
+                    break
                 }
-                throw e
             }
         }
         throw (lastError ?: Exception("تعذر الاتصال بخادم Gemini حالياً. يرجى المحاولة بعد قليل."))
@@ -1960,11 +2207,12 @@ object TomatoAiService {
                             "تعذر إتمام الطلب، يرجى التحقق من المدخلات أو مفتاح API."
                         }
                     }
+                    404 -> "النموذج غير متاح (404)، جاري التبديل تلقائياً لنموذج آخر..."
                     429 -> "الخادم مزدحم مؤقتاً (حد الطلبات). يرجى الانتظار بضع ثوانٍ ثم المحاولة."
                     503 -> "خدمة Gemini تشهد ضغطاً مرتفعاً حالياً. يرجى المحاولة بعد قليل."
                     else -> "حدث خلل مؤقت في الاتصال بخادم Gemini ($statusCode). يرجى المحاولة لاحقاً."
                 }
-                if (statusCode == 503 || statusCode == 429) {
+                if (statusCode == 404 || statusCode == 429 || statusCode == 503) {
                     throw RetryableGeminiHttpException(statusCode, friendlyError)
                 }
                 throw Exception(friendlyError)
