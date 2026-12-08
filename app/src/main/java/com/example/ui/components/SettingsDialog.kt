@@ -88,6 +88,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.cloud.CloudSyncStatus
 import com.example.data.BackupImportMode
 import com.example.data.FocusRepository
@@ -1253,14 +1257,24 @@ fun SettingsDialog(
                     }
                 }
 
-                // Footer: TOFO — BY ZOHAYR
+                // Footer: TOFO — BY ZOHAYR with App Logo
                 item {
-                    Box(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 12.dp),
-                        contentAlignment = Alignment.Center
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.app_logo),
+                            contentDescription = "TOFO Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "TOFO — BY ZOHAYR",
                             fontSize = 12.sp,

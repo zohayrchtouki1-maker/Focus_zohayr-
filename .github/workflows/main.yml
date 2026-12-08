@@ -29,6 +29,34 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Generate crisp mipmap icons from app_logo.jpg
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - << 'PY'
+          from PIL import Image, ImageDraw
+          import os
+          src = Image.open("app/src/main/res/drawable/app_logo.jpg").convert("RGBA")
+          densities = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
+          fg_densities = {"mdpi": 108, "hdpi": 162, "xhdpi": 216, "xxhdpi": 324, "xxxhdpi": 432}
+          for d, sz in densities.items():
+              out_dir = f"app/src/main/res/mipmap-{d}"
+              os.makedirs(out_dir, exist_ok=True)
+              sq = src.resize((sz, sz), Image.Resampling.LANCZOS)
+              sq.save(f"{out_dir}/ic_launcher.png", "PNG")
+              mask = Image.new("L", (sz, sz), 0)
+              ImageDraw.Draw(mask).ellipse((0, 0, sz - 1, sz - 1), fill=255)
+              rnd = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              rnd.paste(sq, (0, 0), mask)
+              rnd.save(f"{out_dir}/ic_launcher_round.png", "PNG")
+              fg_sz = fg_densities[d]
+              fg = Image.new("RGBA", (fg_sz, fg_sz), (0, 0, 0, 0))
+              inner = int(fg_sz * 0.72)
+              logo_inner = src.resize((inner, inner), Image.Resampling.LANCZOS)
+              off = (fg_sz - inner) // 2
+              fg.paste(logo_inner, (off, off), logo_inner)
+              fg.save(f"{out_dir}/ic_launcher_foreground.png", "PNG")
+          PY
+
       - name: Assemble Debug APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}

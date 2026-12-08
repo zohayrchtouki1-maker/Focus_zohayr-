@@ -70,6 +70,11 @@ import com.example.ui.components.CalendarDialog
 import com.example.ui.components.FloatingMiniTimerBar
 import com.example.ui.components.ForestDialog
 import com.example.ui.components.FreshInstallAutoRestoreDialog
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import com.example.ui.components.IntroVideoSplashScreen
 import com.example.ui.components.FullScreenTimerOverlay
 import com.example.ui.components.MainTaskWorkspace
 import com.example.ui.components.ReportsDialog
@@ -129,10 +134,27 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            FocusTodoAppRoot(
-                uiState = uiState,
-                viewModel = viewModel
-            )
+            var showIntroSplash by rememberSaveable { mutableStateOf(true) }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF121212))
+            ) {
+                FocusTodoAppRoot(
+                    uiState = uiState,
+                    viewModel = viewModel
+                )
+
+                AnimatedVisibility(
+                    visible = showIntroSplash,
+                    exit = fadeOut(animationSpec = tween(durationMillis = 450))
+                ) {
+                    IntroVideoSplashScreen(
+                        onFinished = { showIntroSplash = false }
+                    )
+                }
+            }
         }
     }
 }
