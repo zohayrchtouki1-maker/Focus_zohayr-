@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -2592,6 +2593,10 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         return EnergyPatternTracker.getSummaryJson(appContext, _uiState.value.data)
     }
 
+    override fun getUserProfile(): UserProfile {
+        return _uiState.value.userProfile
+    }
+
     // --- Optional Hybrid Cloud Sync & Google Authentication ---
 
     private fun initializeExistingCloudSessionIfSignedIn() {
@@ -2922,17 +2927,17 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         onFallbackIntent: (Intent) -> Unit
     ) {
         viewModelScope.launch {
-            _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isSigningIn = true)) }
+            _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = true)) }
             when (val outcome = FirebaseAuthHelper.signInWithCredentialManagerOrFallback(activity)) {
                 is GoogleSignInOutcome.Success -> {
                     onOnboardingSignedIn(outcome.profile, draftProfile)
                 }
                 is GoogleSignInOutcome.FallbackIntentRequired -> {
-                    _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isSigningIn = false)) }
+                    _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false)) }
                     onFallbackIntent(outcome.signInIntent)
                 }
                 is GoogleSignInOutcome.Cancelled, is GoogleSignInOutcome.Failure -> {
-                    _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isSigningIn = false)) }
+                    _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false)) }
                 }
             }
         }
@@ -2940,13 +2945,13 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun handleOnboardingLegacyGoogleSignInResult(data: Intent?, draftProfile: UserProfile) {
         viewModelScope.launch {
-            _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isSigningIn = true)) }
-            when (val outcome = FirebaseAuthHelper.handleLegacySignInIntentResult(appContext, data)) {
+            _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = true)) }
+            when (val outcome = FirebaseAuthHelper.handleLegacyGoogleSignInResult(appContext, data)) {
                 is GoogleSignInOutcome.Success -> {
                     onOnboardingSignedIn(outcome.profile, draftProfile)
                 }
                 else -> {
-                    _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isSigningIn = false)) }
+                    _uiState.update { it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false)) }
                 }
             }
         }
@@ -3001,8 +3006,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 onboardingAuthWelcomeMessage = welcomeMsg,
                 onboardingIsReturningUser = isReturning,
                 cloudSync = it.cloudSync.copy(
-                    isSignedIn = true,
-                    isSigningIn = false,
+                    isAuthInProgress = false,
                     user = cloudUser,
                     status = CloudSyncStatus.SYNCED
                 )
@@ -3172,7 +3176,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         lastDeletedTask = null
         val current = _uiState.value.data.tasks
         if (current.none { it.id == taskToRestore.id }) {
-            updateDataState { data ->
+            commitData { data ->
                 data.copy(tasks = listOf(taskToRestore) + data.tasks)
             }
         }
@@ -3217,7 +3221,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             createdAtEpochMillis = now,
             updatedAtEpochMillis = now
         )
-        updateDataState { data ->
+        commitData { data ->
             data.copy(tasks = listOf(copy) + data.tasks)
         }
     }

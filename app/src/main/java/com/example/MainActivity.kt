@@ -199,7 +199,7 @@ fun FocusTodoAppRoot(
                 TomatoOnboardingScreen(
                     currentLanguage = settings.language,
                     initialProfile = uiState.userProfile,
-                    isSigningIn = uiState.cloudSync.isSigningIn,
+                    isSigningIn = uiState.cloudSync.isAuthInProgress,
                     authWelcomeMessage = uiState.onboardingAuthWelcomeMessage,
                     isReturningUser = uiState.onboardingIsReturningUser,
                     onSelectLanguage = { viewModel.setLanguage(it) },

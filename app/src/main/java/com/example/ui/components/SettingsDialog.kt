@@ -1201,16 +1201,17 @@ fun SettingsDialog(
                         HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
 
                         // Floating Mascot Toggle
-                        SettingsSwitchRow(
-                            label = when (settings.language) {
-                                AppLanguage.AR -> "إظهار الطماطم العائمة"
-                                AppLanguage.FR -> "Afficher la tomate flottante"
-                                AppLanguage.EN -> "Show Floating Tomato Mascot"
-                            },
-                            checked = isFloatingMascotEnabled,
-                            onCheckedChange = onToggleFloatingMascot,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                        )
+                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                            SettingsSwitchRow(
+                                label = when (settings.language) {
+                                    AppLanguage.AR -> "إظهار الطماطم العائمة"
+                                    AppLanguage.FR -> "Afficher la tomate flottante"
+                                    AppLanguage.EN -> "Show Floating Tomato Mascot"
+                                },
+                                checked = isFloatingMascotEnabled,
+                                onCheckedChange = onToggleFloatingMascot
+                            )
+                        }
 
                         HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
 

@@ -106,6 +106,8 @@ interface TomatoToolExecutor {
     fun getEnergyPatternSummary(): JSONObject
 
     fun getCurrentStateSnapshot(): Pair<AppBackupState, TimerUiState>
+
+    fun getUserProfile(): com.example.model.UserProfile = com.example.model.UserProfile()
 }
 
 /**
@@ -245,7 +247,8 @@ object TomatoAiService {
     fun buildLiveAppContextPrompt(
         state: AppBackupState,
         timer: TimerUiState,
-        energyPattern: JSONObject = JSONObject()
+        energyPattern: JSONObject = JSONObject(),
+        userProfile: com.example.model.UserProfile = com.example.model.UserProfile()
     ): String {
         val nowMillis = System.currentTimeMillis()
         val nowDate = Date(nowMillis)
@@ -291,8 +294,6 @@ object TomatoAiService {
             put("focusMinutesToday", todayFocusMinutes)
             put("userEnergyPattern", energyPattern)
         }
-
-        val userProfile = UserProfileManager.loadProfile(context)
 
         return buildString {
             appendLine("You are 'Tomato AI' (طماطم الذكي 🍅), an intelligent, warm, witty, proactive, and autonomous productivity co-pilot inside 'TOFO — BY ZOHAYR' (Focus_zohayr).")
@@ -867,7 +868,7 @@ object TomatoAiService {
                 loopCount++
                 val (currentState, currentTimer) = executor.getCurrentStateSnapshot()
                 val energyPattern = executor.getEnergyPatternSummary()
-                val systemPrompt = buildLiveAppContextPrompt(currentState, currentTimer, energyPattern)
+                val systemPrompt = buildLiveAppContextPrompt(currentState, currentTimer, energyPattern, executor.getUserProfile())
 
                 val requestPayload = JSONObject().apply {
                     put(

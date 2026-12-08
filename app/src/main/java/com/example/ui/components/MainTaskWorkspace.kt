@@ -130,7 +130,7 @@ private fun formatHoursMinutesColon(totalMinutes: Int): String {
     return "%02d:%02d".format(h, m)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainTaskWorkspace(
     uiState: MainUiState,
