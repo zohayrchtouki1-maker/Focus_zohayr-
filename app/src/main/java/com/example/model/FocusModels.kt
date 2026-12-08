@@ -127,6 +127,7 @@ data class TaskItem(
     val isEvent: Boolean = false,
     val reminderTime: String? = null,
     val recurrence: RecurrenceRule = RecurrenceRule.NONE,
+    val repeatDays: List<String> = emptyList(),
     val notes: String = "",
     val subtasks: List<SubtaskItem> = emptyList(),
     val isCompleted: Boolean = false,

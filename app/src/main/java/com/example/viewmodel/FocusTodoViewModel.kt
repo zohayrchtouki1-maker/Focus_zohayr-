@@ -7,9 +7,11 @@ import android.content.Intent
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.EnergyPatternTracker
+import com.example.ai.TomatoAiMemoryStore
 import com.example.ai.TomatoAiService
 import com.example.ai.TomatoChatMessage
 import com.example.ai.TomatoGeminiModel
+import com.example.ai.TomatoPendingActionStatus
 import com.example.ai.TomatoToolExecutionResult
 import com.example.ai.TomatoToolExecutor
 import com.example.data.UserProfileManager
@@ -167,6 +169,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     private var cloudPushJob: Job? = null
     private var hasDismissedAllFilesPromptThisSession: Boolean = false
     private var lastDeletedTask: TaskItem? = null
+    private val aiUndoSnapshots = mutableMapOf<String, AppBackupState>()
 
     init {
         FocusNotificationManager.ensureChannelsCreated(appContext)
@@ -2034,26 +2037,45 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun clearTomatoAiChat() {
+        aiUndoSnapshots.clear()
         _uiState.update { it.copy(tomatoAiMessages = emptyList()) }
     }
 
     fun sendTomatoAiMessage(userText: String) {
+        sendTomatoAiMultimodalMessage(userText = userText, inlineDataBase64 = null, inlineMimeType = null)
+    }
+
+    fun sendTomatoAiMultimodalMessage(
+        userText: String,
+        inlineDataBase64: String? = null,
+        inlineMimeType: String? = null
+    ) {
         val cleanText = userText.trim()
-        if (cleanText.isEmpty() || _uiState.value.tomatoAiIsLoading) return
+        if ((cleanText.isEmpty() && inlineDataBase64.isNullOrBlank()) || _uiState.value.tomatoAiIsLoading) return
 
         val apiKey = _uiState.value.tomatoAiApiKey.ifBlank {
             TomatoAiService.getSavedApiKey(appContext)
         }
         val selectedModel = _uiState.value.tomatoAiSelectedModel
         val historyBefore = _uiState.value.tomatoAiMessages
+        val snapshotBefore = _uiState.value.data
         val userMsg = TomatoChatMessage(
             isUser = true,
-            text = cleanText
+            text = cleanText.ifBlank {
+                if (inlineMimeType?.startsWith("audio") == true) "🎤 رسالة صوتية" else "🖼️ جدول / صورة مرفقة"
+            }
+        )
+        val streamingId = java.util.UUID.randomUUID().toString()
+        val streamingPlaceholder = TomatoChatMessage(
+            id = streamingId,
+            isUser = false,
+            text = "",
+            isStreaming = true
         )
 
         _uiState.update {
             it.copy(
-                tomatoAiMessages = it.tomatoAiMessages + userMsg,
+                tomatoAiMessages = it.tomatoAiMessages + userMsg + streamingPlaceholder,
                 tomatoAiIsLoading = true
             )
         }
@@ -2061,23 +2083,40 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             try {
-                val result = TomatoAiService.sendMessageWithAutonomousTools(
+                val result = TomatoAiService.sendMultimodalMessageWithTools(
                     apiKey = apiKey,
                     selectedModelId = selectedModel.modelId,
                     conversationHistory = historyBefore,
                     userMessage = cleanText,
-                    executor = this@FocusTodoViewModel
+                    inlineDataBase64 = inlineDataBase64,
+                    inlineMimeType = inlineMimeType,
+                    executor = this@FocusTodoViewModel,
+                    onStreamingText = { partialText ->
+                        _uiState.update { state ->
+                            state.copy(
+                                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                                    if (m.id == streamingId) m.copy(text = partialText, isStreaming = true) else m
+                                }
+                            )
+                        }
+                    }
                 )
                 result.fold(
                     onSuccess = { replyMsg ->
-                        _uiState.update {
-                            it.copy(
-                                tomatoAiMessages = it.tomatoAiMessages + replyMsg,
+                        val finalMsg = replyMsg.copy(id = streamingId, isStreaming = false)
+                        if (finalMsg.canUndo) {
+                            aiUndoSnapshots[finalMsg.id] = snapshotBefore
+                        }
+                        _uiState.update { state ->
+                            state.copy(
+                                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                                    if (m.id == streamingId) finalMsg else m
+                                },
                                 tomatoAiIsLoading = false
                             )
                         }
                         if (_uiState.value.mascotState.state == TomatoState.THINKING_AI) {
-                            val nextState = if (replyMsg.executedActions.isNotEmpty()) {
+                            val nextState = if (finalMsg.executedActions.isNotEmpty()) {
                                 TomatoState.CELEBRATE_CLAP
                             } else {
                                 TomatoState.IDLE_BREATHE
@@ -2087,13 +2126,17 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     },
                     onFailure = { err ->
                         val errMsg = TomatoChatMessage(
+                            id = streamingId,
                             isUser = false,
-                            text = err.message ?: "حدث خطأ أثناء الاتصال بـ Gemini.",
-                            isError = true
+                            text = err.message ?: "حدث خطأ أثناء الاتصال بخادم Gemini.",
+                            isError = true,
+                            isStreaming = false
                         )
-                        _uiState.update {
-                            it.copy(
-                                tomatoAiMessages = it.tomatoAiMessages + errMsg,
+                        _uiState.update { state ->
+                            state.copy(
+                                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                                    if (m.id == streamingId) errMsg else m
+                                },
                                 tomatoAiIsLoading = false
                             )
                         }
@@ -2104,18 +2147,75 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 throw e
             } catch (e: Exception) {
                 val errMsg = TomatoChatMessage(
+                    id = streamingId,
                     isUser = false,
                     text = e.message ?: "حدث خطأ غير متوقع.",
-                    isError = true
+                    isError = true,
+                    isStreaming = false
                 )
-                _uiState.update {
-                    it.copy(
-                        tomatoAiMessages = it.tomatoAiMessages + errMsg,
+                _uiState.update { state ->
+                    state.copy(
+                        tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                            if (m.id == streamingId) errMsg else m
+                        },
                         tomatoAiIsLoading = false
                     )
                 }
                 tomatoController.trigger(TomatoState.SAD_MELT, force = true)
             }
+        }
+    }
+
+    fun undoAiMessageAction(messageId: String) {
+        val snapshot = aiUndoSnapshots.remove(messageId) ?: return
+        commitData { snapshot }
+        _uiState.update { state ->
+            state.copy(
+                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                    if (m.id == messageId) m.copy(canUndo = false, undoDone = true) else m
+                }
+            )
+        }
+        tomatoController.trigger(TomatoState.IDLE_BREATHE, speechText = "تم التراجع عن التعديلات بنجاح!")
+    }
+
+    fun confirmTomatoPreview(messageId: String) {
+        val msg = _uiState.value.tomatoAiMessages.find { it.id == messageId } ?: return
+        val preview = msg.pendingPreview ?: return
+        if (preview.status != TomatoPendingActionStatus.PENDING) return
+
+        val snapshotBefore = _uiState.value.data
+        val summaries = TomatoAiService.executePreviewCalls(preview.calls, this)
+        aiUndoSnapshots[messageId] = snapshotBefore
+
+        _uiState.update { state ->
+            state.copy(
+                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                    if (m.id == messageId) {
+                        m.copy(
+                            executedActions = m.executedActions + summaries,
+                            canUndo = true,
+                            pendingPreview = preview.copy(status = TomatoPendingActionStatus.CONFIRMED)
+                        )
+                    } else m
+                }
+            )
+        }
+        tomatoController.trigger(TomatoState.CELEBRATE_CLAP)
+    }
+
+    fun cancelTomatoPreview(messageId: String) {
+        val msg = _uiState.value.tomatoAiMessages.find { it.id == messageId } ?: return
+        val preview = msg.pendingPreview ?: return
+        if (preview.status != TomatoPendingActionStatus.PENDING) return
+        _uiState.update { state ->
+            state.copy(
+                tomatoAiMessages = state.tomatoAiMessages.map { m ->
+                    if (m.id == messageId) {
+                        m.copy(pendingPreview = preview.copy(status = TomatoPendingActionStatus.CANCELLED))
+                    } else m
+                }
+            )
         }
     }
 
@@ -2225,7 +2325,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         tagQuery: String?,
         dueDateEpochDay: Long?,
         priority: TaskPriority,
-        notes: String
+        notes: String,
+        repeatDays: List<String>
     ): TomatoToolExecutionResult {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) {
@@ -2254,6 +2355,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             isSomeday = false,
             isEvent = false,
             reminderTime = reminderTime,
+            repeatDays = repeatDays,
             notes = notes
         )
 
@@ -2290,7 +2392,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         tagQuery: String?,
         dueDateEpochDay: Long?,
         priority: TaskPriority?,
-        notes: String?
+        notes: String?,
+        repeatDays: List<String>?
     ): TomatoToolExecutionResult {
         val target = findTaskByIdOrTitle(taskId, targetTitle)
             ?: return TomatoToolExecutionResult(
@@ -2325,7 +2428,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 tagIds = resolvedTags,
                 dueDateEpochDay = dueDateEpochDay ?: existing.dueDateEpochDay,
                 priority = priority ?: existing.priority,
-                notes = notes ?: existing.notes
+                notes = notes ?: existing.notes,
+                repeatDays = repeatDays ?: existing.repeatDays
             )
         }
 
@@ -2504,11 +2608,14 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     override fun executeStartPomodoro(
         durationMinutes: Int?,
-        taskTitle: String?
+        taskTitle: String?,
+        taskId: String?
     ): TomatoToolExecutionResult {
-        val matchedTask = if (!taskTitle.isNullOrBlank()) {
-            findTaskByIdOrTitle(null, taskTitle)
-        } else null
+        val matchedTask = when {
+            !taskId.isNullOrBlank() -> findTaskByIdOrTitle(taskId, taskTitle)
+            !taskTitle.isNullOrBlank() -> findTaskByIdOrTitle(null, taskTitle)
+            else -> null
+        }
 
         if (durationMinutes != null && durationMinutes in 1..120) {
             updateSettings { it.copy(pomodoroMinutes = durationMinutes) }
@@ -2527,6 +2634,79 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 put("taskTitle", label)
             },
             humanSummary = "🍅 تم تشغيل مؤقت البومودورو ($mins دقيقة) لـ \"$label\""
+        )
+    }
+
+    override fun executeToggleStrictMode(enabled: Boolean): TomatoToolExecutionResult {
+        setStrictBlockerEnabled(enabled)
+        return TomatoToolExecutionResult(
+            functionName = "toggle_strict_mode",
+            resultJson = JSONObject().put("status", "success").put("enabled", enabled),
+            humanSummary = if (enabled) "🛡️ تم تفعيل الوضع الصارم وحظر المشتتات" else "🔓 تم إيقاف الوضع الصارم"
+        )
+    }
+
+    override fun executeSaveUserRule(rule: String): TomatoToolExecutionResult {
+        TomatoAiMemoryStore.addRule(appContext, rule)
+        return TomatoToolExecutionResult(
+            functionName = "save_user_rule",
+            resultJson = JSONObject().put("status", "success").put("rule", rule),
+            humanSummary = "🧠 تم حفظ القاعدة في ذاكرة Tomato AI: $rule"
+        )
+    }
+
+    override fun getSavedUserRules(): List<String> {
+        return TomatoAiMemoryStore.getRules(appContext)
+    }
+
+    override fun executeCarryOverUnfinished(): TomatoToolExecutionResult {
+        val today = DateUtils.epochDayFromMillis(System.currentTimeMillis())
+        val tomorrow = today + 1L
+        val unfinishedToday = _uiState.value.data.tasks.filter {
+            !it.isCompleted && it.dueDateEpochDay == today && it.estimatedPomodoros > it.completedPomodoros
+        }
+        if (unfinishedToday.isEmpty()) {
+            return TomatoToolExecutionResult(
+                functionName = "carry_over_unfinished",
+                resultJson = JSONObject().put("status", "success").put("carriedCount", 0),
+                humanSummary = "✅ لا توجد بومودوروات متبقية لترحيلها للغد"
+            )
+        }
+        val tomorrowBusyHours = _uiState.value.data.tasks
+            .filter { !it.isCompleted && it.dueDateEpochDay == tomorrow }
+            .mapNotNull { it.reminderTime?.substringBefore(":")?.toIntOrNull() }
+            .toMutableSet()
+        var carried = 0
+        val now = System.currentTimeMillis()
+        val newTasks = mutableListOf<TaskItem>()
+        unfinishedToday.forEach { t ->
+            val remPoms = (t.estimatedPomodoros - t.completedPomodoros).coerceAtLeast(1)
+            val freeHour = (9..20).firstOrNull { it !in tomorrowBusyHours } ?: 10
+            tomorrowBusyHours.add(freeHour)
+            val freeSlot = String.format(java.util.Locale.ENGLISH, "%02d:00", freeHour)
+            newTasks.add(
+                TaskItem(
+                    title = "${t.title} (تكملة)",
+                    projectId = t.projectId,
+                    tagIds = t.tagIds,
+                    priority = t.priority,
+                    estimatedPomodoros = remPoms,
+                    dueDateEpochDay = tomorrow,
+                    reminderTime = freeSlot,
+                    notes = t.notes,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now
+                )
+            )
+            carried++
+        }
+        commitData { data ->
+            data.copy(tasks = newTasks + data.tasks)
+        }
+        return TomatoToolExecutionResult(
+            functionName = "carry_over_unfinished",
+            resultJson = JSONObject().put("status", "success").put("carriedCount", carried),
+            humanSummary = "🔁 تم ترحيل البومودوروات المتبقية لـ $carried مهام إلى أقرب وقت متاح غداً"
         )
     }
 

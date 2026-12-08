@@ -1,6 +1,31 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.util.Base64
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.example.ai.TomatoPendingActionStatus
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Calendar
+import java.util.TimeZone
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -251,18 +276,130 @@ fun TomatoAiDialog(
     onSaveApiKey: (String) -> Unit,
     onSelectModel: (TomatoGeminiModel) -> Unit = {},
     onSendMessage: (String) -> Unit,
+    onSendMultimodalMessage: (String, String?, String?) -> Unit = { txt, _, _ -> onSendMessage(txt) },
+    onUndoMessageAction: (String) -> Unit = {},
+    onConfirmPreview: (String) -> Unit = {},
+    onCancelPreview: (String) -> Unit = {},
+    pendingTasksCount: Int = 0,
+    overdueTasksCount: Int = 0,
     onClearChat: () -> Unit,
     onOpenMascotDebug: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     BackHandler(onBack = onDismiss)
 
+    val context = LocalContext.current
     val isArabic = language == AppLanguage.AR
     var showKeyEditor by remember(apiKey) { mutableStateOf(apiKey.isBlank()) }
     var draftKey by remember(apiKey) { mutableStateOf(apiKey) }
     var showKeyPlaintext by remember { mutableStateOf(false) }
     var inputMessage by remember { mutableStateOf("") }
     var modelDropdownExpanded by remember { mutableStateOf(false) }
+
+    // Voice-to-Task (Darija) recording state
+    var isRecordingAudio by remember { mutableStateOf(false) }
+    var audioRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var audioFile by remember { mutableStateOf<File?>(null) }
+
+    fun stopAndSendAudio() {
+        try {
+            audioRecorder?.apply {
+                stop()
+                release()
+            }
+        } catch (_: Exception) {
+        }
+        audioRecorder = null
+        isRecordingAudio = false
+        val f = audioFile
+        audioFile = null
+        if (f != null && f.exists() && f.length() > 0L) {
+            try {
+                val bytes = f.readBytes()
+                val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                f.delete()
+                val prompt = if (isArabic) {
+                    "استمع إلى هذه الرسالة الصوتية (بالدارجة المغربية أو العربية) ونفّذ المطلوب مباشرة بتحويلها إلى مهام أو إجراءات في التطبيق."
+                } else {
+                    "Listen to this voice command and convert it directly into tasks or actions in the app."
+                }
+                onSendMultimodalMessage(prompt, b64, "audio/mp4")
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun startAudioRecording() {
+        try {
+            val outFile = File(context.cacheDir, "tomato_voice_${System.currentTimeMillis()}.m4a")
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(64000)
+                setAudioSamplingRate(16000)
+                setOutputFile(outFile.absolutePath)
+                prepare()
+                start()
+            }
+            audioFile = outFile
+            audioRecorder = recorder
+            isRecordingAudio = true
+        } catch (_: Exception) {
+            isRecordingAudio = false
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                audioRecorder?.release()
+            } catch (_: Exception) {
+            }
+            audioRecorder = null
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startAudioRecording()
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null && !isLoading) {
+            try {
+                val rawBmp = context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it)
+                }
+                if (rawBmp != null) {
+                    val maxDim = 1024
+                    val ratio = minOf(maxDim.toFloat() / rawBmp.width, maxDim.toFloat() / rawBmp.height, 1f)
+                    val scaled = if (ratio < 1f) {
+                        Bitmap.createScaledBitmap(rawBmp, (rawBmp.width * ratio).toInt(), (rawBmp.height * ratio).toInt(), true)
+                    } else rawBmp
+                    val baos = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                    val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    val prompt = if (isArabic) {
+                        "استخرج جميع الحصص أو الامتحانات أو المهام من هذه الصورة وجدولها كمهام بومودورو في التطبيق."
+                    } else {
+                        "Extract all classes, exams, or tasks from this image and schedule them as Pomodoro tasks in the app."
+                    }
+                    onSendMultimodalMessage(prompt, b64, "image/jpeg")
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     val listState = rememberLazyListState()
 
@@ -741,7 +878,10 @@ fun TomatoAiDialog(
                                 TomatoMessageBubble(
                                     message = msg,
                                     isArabic = isArabic,
-                                    onEditApiKey = { showKeyEditor = true }
+                                    onEditApiKey = { showKeyEditor = true },
+                                    onUndoAction = { onUndoMessageAction(msg.id) },
+                                    onConfirmPreview = { onConfirmPreview(msg.id) },
+                                    onCancelPreview = { onCancelPreview(msg.id) }
                                 )
                             }
 
@@ -779,15 +919,119 @@ fun TomatoAiDialog(
 
                 HorizontalDivider(color = DarkOutline)
 
-                // Bottom Chat Text Input Bar
+                // Smart Quick Chips tailored to GMT+0 time & pending tasks
+                val utcHour = remember {
+                    Calendar.getInstance(TimeZone.getTimeZone("UTC")).get(Calendar.HOUR_OF_DAY)
+                }
+                val smartChips = remember(isArabic, utcHour, pendingTasksCount, overdueTasksCount) {
+                    buildList {
+                        if (pendingTasksCount > 0 || overdueTasksCount > 0) {
+                            add(
+                                (if (isArabic) "🔄 تخربق ليا النهار" else "🔄 Rebuild My Day") to
+                                    (if (isArabic) "تخربق ليا النهار: اقرأ مهامي المتبقية والوقت المتبقي اليوم وأعد بناء جدول واقعي" else "Rebuild a realistic schedule for the rest of today based on my remaining tasks and time")
+                            )
+                        }
+                        if (utcHour < 13) {
+                            add((if (isArabic) "☀️ خطة الصباح" else "☀️ Morning Plan") to TomatoAiService.buildDailyBriefingPrompt(isArabic))
+                        } else {
+                            add((if (isArabic) "🌙 مراجعة المساء" else "🌙 Nightly Review") to TomatoAiService.buildNightlyReviewPrompt(isArabic))
+                        }
+                        add(
+                            (if (isArabic) "📊 التقرير الأسبوعي" else "📊 Weekly Audit") to
+                                (if (isArabic) "استخدم أداة get_weekly_audit_data وقدّم لي تقريراً أسبوعياً شاملاً عن إنجازاتي وساعات تركيزي والمهام المؤجلة" else "Run get_weekly_audit_data and give me a weekly productivity audit")
+                        )
+                        add(
+                            (if (isArabic) "🔁 ترحيل المتبقي لغداً" else "🔁 Carry Over Unfinished") to
+                                (if (isArabic) "استخدم carry_over_unfinished لترحيل البومودوروات المتبقية من اليوم إلى أقرب وقت متاح غداً" else "Use carry_over_unfinished to move remaining Pomodoros from today to tomorrow")
+                        )
+                        add(
+                            (if (isArabic) "🍅 ابدأ 25 د" else "🍅 Start 25m") to
+                                (if (isArabic) "ابدأ جلسة بومودورو 25 دقيقة الآن" else "Start a 25 minute Pomodoro session now")
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(DarkBackground)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    smartChips.forEach { (label, prompt) ->
+                        Surface(
+                            shape = RoundedCornerShape(99.dp),
+                            color = DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable(enabled = !isLoading) { onSendMessage(prompt) }
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DarkTextPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Chat Text Input Bar (with Image-to-Schedule & Voice-to-Task Mic)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(DarkSurface)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    IconButton(
+                        onClick = { imagePickerLauncher.launch("image/*") },
+                        enabled = !isLoading && !isRecordingAudio,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = if (isArabic) "جدول من صورة" else "Image to Schedule",
+                            tint = DarkIconMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (isRecordingAudio) {
+                                stopAndSendAudio()
+                            } else {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    startAudioRecording()
+                                } else {
+                                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                        },
+                        enabled = !isLoading,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(if (isRecordingAudio) CoralPrimary.copy(alpha = 0.2f) else Color.Transparent)
+                    ) {
+                        Icon(
+                            imageVector = if (isRecordingAudio) Icons.Default.Stop else Icons.Default.Mic,
+                            contentDescription = if (isArabic) "أمر صوتي" else "Voice to Task",
+                            tint = if (isRecordingAudio) CoralPrimary else DarkIconMuted,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
                     OutlinedTextField(
                         value = inputMessage,
                         onValueChange = { inputMessage = it },
@@ -796,13 +1040,13 @@ fun TomatoAiDialog(
                             .testTag("tomato_ai_message_input"),
                         placeholder = {
                             Text(
-                                text = if (isArabic) {
-                                    "اكتب رسالتك أو جدول دراستك لـ Tomato AI..."
-                                } else {
-                                    "Ask Tomato AI or give a schedule..."
+                                text = when {
+                                    isRecordingAudio -> if (isArabic) "جارٍ التسجيل... اضغط لإرسال الصوت" else "Recording... tap stop to send"
+                                    isArabic -> "اكتب رسالتك أو جدولك لـ Tomato AI..."
+                                    else -> "Ask Tomato AI or give a schedule..."
                                 },
                                 fontSize = 13.sp,
-                                color = DarkTextSecondary.copy(alpha = 0.65f)
+                                color = if (isRecordingAudio) CoralPrimary else DarkTextSecondary.copy(alpha = 0.65f)
                             )
                         },
                         maxLines = 4,
@@ -861,7 +1105,10 @@ fun TomatoAiDialog(
 private fun TomatoMessageBubble(
     message: TomatoChatMessage,
     isArabic: Boolean,
-    onEditApiKey: () -> Unit
+    onEditApiKey: () -> Unit,
+    onUndoAction: () -> Unit = {},
+    onConfirmPreview: () -> Unit = {},
+    onCancelPreview: () -> Unit = {}
 ) {
     val alignment = if (message.isUser) Alignment.End else Alignment.Start
     val bubbleBg = when {
@@ -932,12 +1179,127 @@ private fun TomatoMessageBubble(
                     }
                 }
 
-                Text(
-                    text = message.text,
-                    fontSize = 14.sp,
-                    color = if (message.isUser) Color.White else DarkTextPrimary,
-                    lineHeight = 20.sp
-                )
+                if (message.isStreaming && message.text.isBlank()) {
+                    Text(
+                        text = if (isArabic) "يكتب الآن..." else "Typing...",
+                        fontSize = 13.sp,
+                        color = DarkTextSecondary
+                    )
+                } else if (message.isUser) {
+                    Text(
+                        text = message.text,
+                        fontSize = 14.sp,
+                        color = Color.White,
+                        lineHeight = 20.sp
+                    )
+                } else {
+                    TomatoMarkdownText(
+                        markdown = message.text,
+                        color = DarkTextPrimary,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp
+                    )
+                }
+
+                // Interactive Action Preview Card (Confirm / Cancel)
+                message.pendingPreview?.let { preview ->
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DarkSurfaceVariant)
+                            .border(1.dp, CoralPrimary.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = preview.title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CoralPrimary
+                        )
+                        preview.items.forEach { item ->
+                            Text(
+                                text = item,
+                                fontSize = 12.sp,
+                                color = DarkTextPrimary
+                            )
+                        }
+                        when (preview.status) {
+                            TomatoPendingActionStatus.PENDING -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onCancelPreview,
+                                        border = BorderStroke(1.dp, DarkOutline),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(text = if (isArabic) "إلغاء" else "Cancel", color = DarkTextSecondary, fontSize = 12.sp)
+                                    }
+                                    Button(
+                                        onClick = onConfirmPreview,
+                                        colors = ButtonDefaults.buttonColors(containerColor = ForestEmerald, contentColor = Color.White),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(text = if (isArabic) "تأكيد" else "Confirm", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            TomatoPendingActionStatus.CONFIRMED -> {
+                                Text(
+                                    text = if (isArabic) "✅ تم التأكيد والتنفيذ" else "✅ Confirmed & Executed",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ForestEmerald
+                                )
+                            }
+                            TomatoPendingActionStatus.CANCELLED -> {
+                                Text(
+                                    text = if (isArabic) "❌ تم الإلغاء" else "❌ Cancelled",
+                                    fontSize = 12.sp,
+                                    color = DarkTextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 1-Tap Undo Button under AI response
+                if (!message.isUser && (message.canUndo || message.undoDone)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        if (message.undoDone) {
+                            Text(
+                                text = if (isArabic) "↩️ تم التراجع" else "↩️ Undone",
+                                fontSize = 11.sp,
+                                color = DarkTextSecondary
+                            )
+                        } else {
+                            TextButton(
+                                onClick = onUndoAction,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = null,
+                                    tint = CoralPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isArabic) "تراجع (Undo)" else "Undo",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = CoralPrimary
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (message.isError && message.text.contains("API", ignoreCase = true)) {
                     TextButton(

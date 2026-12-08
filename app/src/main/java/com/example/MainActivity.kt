@@ -586,6 +586,9 @@ fun FocusTodoAppRoot(
                     enter = fadeIn() + slideInVertically(initialOffsetY = { it / 6 }),
                     exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 6 })
                 ) {
+                    val todayEpoch = com.example.data.DateUtils.epochDayFromMillis(System.currentTimeMillis())
+                    val pendingTasksCount = uiState.data.tasks.count { !it.isCompleted }
+                    val overdueTasksCount = uiState.data.tasks.count { !it.isCompleted && it.dueDateEpochDay != null && it.dueDateEpochDay < todayEpoch }
                     TomatoAiDialog(
                         apiKey = uiState.tomatoAiApiKey,
                         selectedModel = uiState.tomatoAiSelectedModel,
@@ -596,6 +599,14 @@ fun FocusTodoAppRoot(
                         onSaveApiKey = { viewModel.saveTomatoAiApiKey(it) },
                         onSelectModel = { viewModel.selectTomatoAiModel(it) },
                         onSendMessage = { viewModel.sendTomatoAiMessage(it) },
+                        onSendMultimodalMessage = { text, b64, mime ->
+                            viewModel.sendTomatoAiMultimodalMessage(text, b64, mime)
+                        },
+                        onUndoMessageAction = { viewModel.undoAiMessageAction(it) },
+                        onConfirmPreview = { viewModel.confirmTomatoPreview(it) },
+                        onCancelPreview = { viewModel.cancelTomatoPreview(it) },
+                        pendingTasksCount = pendingTasksCount,
+                        overdueTasksCount = overdueTasksCount,
                         onClearChat = { viewModel.clearTomatoAiChat() },
                         onOpenMascotDebug = { viewModel.setShowMascotDebugPanel(true) },
                         onDismiss = { viewModel.setShowTomatoAi(false) }

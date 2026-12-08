@@ -20,8 +20,23 @@ import java.net.UnknownHostException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
+
+enum class TomatoPendingActionStatus {
+    PENDING,
+    CONFIRMED,
+    CANCELLED
+}
+
+data class TomatoPendingActionPreview(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val items: List<String>,
+    val calls: List<TomatoFunctionCall>,
+    val status: TomatoPendingActionStatus = TomatoPendingActionStatus.PENDING
+)
 
 data class TomatoChatMessage(
     val id: String = UUID.randomUUID().toString(),
@@ -29,6 +44,10 @@ data class TomatoChatMessage(
     val text: String,
     val executedActions: List<String> = emptyList(),
     val isError: Boolean = false,
+    val isStreaming: Boolean = false,
+    val canUndo: Boolean = false,
+    val undoDone: Boolean = false,
+    val pendingPreview: TomatoPendingActionPreview? = null,
     val timestampMillis: Long = System.currentTimeMillis()
 )
 
@@ -52,7 +71,8 @@ interface TomatoToolExecutor {
         tagQuery: String?,
         dueDateEpochDay: Long?,
         priority: TaskPriority,
-        notes: String
+        notes: String,
+        repeatDays: List<String> = emptyList()
     ): TomatoToolExecutionResult
 
     fun executeUpdateTask(
@@ -65,7 +85,8 @@ interface TomatoToolExecutor {
         tagQuery: String?,
         dueDateEpochDay: Long?,
         priority: TaskPriority?,
-        notes: String?
+        notes: String?,
+        repeatDays: List<String>? = null
     ): TomatoToolExecutionResult
 
     fun executeCompleteTask(
@@ -93,10 +114,31 @@ interface TomatoToolExecutor {
 
     fun executeStartPomodoro(
         durationMinutes: Int?,
-        taskTitle: String?
+        taskTitle: String?,
+        taskId: String? = null
     ): TomatoToolExecutionResult
 
     fun executeRescheduleMissedTasks(): TomatoToolExecutionResult
+
+    fun executeToggleStrictMode(enabled: Boolean): TomatoToolExecutionResult = TomatoToolExecutionResult(
+        functionName = "toggle_strict_mode",
+        resultJson = JSONObject().put("status", "success").put("enabled", enabled),
+        humanSummary = if (enabled) "🛡️ تم تفعيل الوضع الصارم" else "🔓 تم إيقاف الوضع الصارم"
+    )
+
+    fun executeSaveUserRule(rule: String): TomatoToolExecutionResult = TomatoToolExecutionResult(
+        functionName = "save_user_rule",
+        resultJson = JSONObject().put("status", "success").put("rule", rule),
+        humanSummary = "🧠 تم حفظ القاعدة في الذاكرة: $rule"
+    )
+
+    fun getSavedUserRules(): List<String> = emptyList()
+
+    fun executeCarryOverUnfinished(): TomatoToolExecutionResult = TomatoToolExecutionResult(
+        functionName = "carry_over_unfinished",
+        resultJson = JSONObject().put("status", "success").put("carriedCount", 0),
+        humanSummary = "🔁 لا توجد بومودوروات غير مكتملة لترحيلها"
+    )
 
     fun executeTriggerMascotState(
         stateName: String,
@@ -108,6 +150,45 @@ interface TomatoToolExecutor {
     fun getCurrentStateSnapshot(): Pair<AppBackupState, TimerUiState>
 
     fun getUserProfile(): com.example.model.UserProfile = com.example.model.UserProfile()
+}
+
+/**
+ * Persistent AI Memory for user preferences and rules (saved in SharedPreferences).
+ */
+object TomatoAiMemoryStore {
+    private const val PREF_USER_RULES = "tomato_ai_user_rules_json"
+
+    fun getRules(context: Context): List<String> {
+        return try {
+            val prefs = context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(PREF_USER_RULES, "[]") ?: "[]"
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                arr.optString(idx, "").trim().takeIf { it.isNotEmpty() }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun addRule(context: Context, rule: String): List<String> {
+        val clean = rule.trim()
+        if (clean.isEmpty()) return getRules(context)
+        val current = getRules(context).toMutableList()
+        if (current.none { it.equals(clean, ignoreCase = true) }) {
+            current.add(clean)
+            if (current.size > 20) current.removeAt(0)
+            val arr = JSONArray().apply { current.forEach { put(it) } }
+            context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+                .edit().putString(PREF_USER_RULES, arr.toString()).apply()
+        }
+        return current
+    }
+
+    fun clearRules(context: Context) {
+        context.getSharedPreferences(FocusRepository.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().remove(PREF_USER_RULES).apply()
+    }
 }
 
 /**
@@ -187,10 +268,10 @@ enum class TomatoGeminiModel(
         shortBadge = "2.5 Flash",
         displayLabel = "2.5 Flash — متوازن وذكي"
     ),
-    FLASH_LITE_3_5(
-        modelId = "gemini-3.5-flash-lite",
-        shortBadge = "Flash-Lite 3.5",
-        displayLabel = "Flash-Lite 3.5 — سريع وخفيف"
+    FLASH_LITE_2_5(
+        modelId = "gemini-2.5-flash-lite",
+        shortBadge = "2.5 Flash-Lite",
+        displayLabel = "2.5 Flash-Lite — سريع واحتياطي"
     ),
     PRO_2_5(
         modelId = "gemini-2.5-pro",
@@ -201,8 +282,8 @@ enum class TomatoGeminiModel(
     companion object {
         fun fromModelId(id: String?): TomatoGeminiModel {
             val clean = id?.trim()?.removePrefix("models/") ?: return FLASH_2_5
-            if (clean.endsWith("flash-lite", ignoreCase = true)) {
-                return FLASH_LITE_3_5
+            if (clean.contains("flash-lite", ignoreCase = true)) {
+                return FLASH_LITE_2_5
             }
             return entries.find { it.modelId.equals(clean, ignoreCase = true) } ?: FLASH_2_5
         }
@@ -244,19 +325,30 @@ object TomatoAiService {
         return "https://generativelanguage.googleapis.com/v1beta/models/$resolvedModel:generateContent?key=${apiKey.trim()}"
     }
 
+    fun buildStreamEndpointUrl(modelId: String, apiKey: String): String {
+        val resolvedModel = TomatoGeminiModel.fromModelId(modelId).modelId.removePrefix("models/")
+        return "https://generativelanguage.googleapis.com/v1beta/models/$resolvedModel:streamGenerateContent?alt=sse&key=${apiKey.trim()}"
+    }
+
     fun buildLiveAppContextPrompt(
         state: AppBackupState,
         timer: TimerUiState,
         energyPattern: JSONObject = JSONObject(),
-        userProfile: com.example.model.UserProfile = com.example.model.UserProfile()
+        userProfile: com.example.model.UserProfile = com.example.model.UserProfile(),
+        savedRules: List<String> = emptyList()
     ): String {
+        val utcTz = TimeZone.getTimeZone("UTC")
         val nowMillis = System.currentTimeMillis()
         val nowDate = Date(nowMillis)
-        val todayEpoch = DateUtils.todayEpochDay()
-        val dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(nowDate)
-        val timeStr = SimpleDateFormat("HH:mm", Locale.ENGLISH).format(nowDate)
-        val dayNameAr = SimpleDateFormat("EEEE", Locale("ar")).format(nowDate)
-        val dayNameEn = SimpleDateFormat("EEEE", Locale.ENGLISH).format(nowDate)
+        val todayEpoch = DateUtils.epochDayFromMillis(nowMillis)
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply { timeZone = utcTz }
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.ENGLISH).apply { timeZone = utcTz }
+        val dayArFmt = SimpleDateFormat("EEEE", Locale("ar")).apply { timeZone = utcTz }
+        val dayEnFmt = SimpleDateFormat("EEEE", Locale.ENGLISH).apply { timeZone = utcTz }
+        val dateStr = dateFmt.format(nowDate)
+        val timeStr = timeFmt.format(nowDate)
+        val dayNameAr = dayArFmt.format(nowDate)
+        val dayNameEn = dayEnFmt.format(nowDate)
 
         val foldersById = state.folders.associateBy { it.id }
         val projectsById = state.projects.associateBy { it.id }
@@ -295,9 +387,23 @@ object TomatoAiService {
             put("userEnergyPattern", energyPattern)
         }
 
+        val abortedCount = energyPattern.optInt("abortedSessions", 0)
+
         return buildString {
             appendLine("You are 'Tomato AI' (طماطم الذكي 🍅), an intelligent, warm, witty, proactive, and autonomous productivity co-pilot inside 'TOFO — BY ZOHAYR' (Focus_zohayr).")
-            appendLine("Always reply in the same language the user writes in (default to clean Modern Standard Arabic / العربية الفصحى — never use dialects — if the user writes in Arabic, or English / French if they write in English / French).")
+            appendLine("LANGUAGE & FORMATTING RULES (STRICT):")
+            appendLine("- Always reply in clean, natural Modern Standard Arabic (العربية الفصحى) or natural Moroccan Darija if the user writes/speaks in Darija—with zero spelling typos.")
+            appendLine("- NEVER wrap quoted words or phrases in `**` asterisks (e.g., write «مهمة» or \"مهمة\", NEVER **\"مهمة\"**). Use clean plain text or simple bullet lists (`- `).")
+            if (savedRules.isNotEmpty()) {
+                appendLine()
+                appendLine("=== PERSISTENT USER MEMORY RULES (ALWAYS OBEY) ===")
+                savedRules.forEach { rule -> appendLine("- $rule") }
+            }
+            if (abortedCount >= 2 || missedCount >= 3) {
+                appendLine()
+                appendLine("=== ANTI-PROCRASTINATION ALERT ===")
+                appendLine("The user has $abortedCount aborted Pomodoro sessions and $missedCount overdue tasks. Use witty, tough-love Moroccan Darija encouragement when appropriate to push them back into focus!")
+            }
             if (userProfile.name.isNotBlank() || userProfile.role.isNotBlank() || userProfile.field.isNotBlank()) {
                 appendLine()
                 appendLine("=== USER PROFILE & COACHING TONE ===")
@@ -315,20 +421,22 @@ object TomatoAiService {
             appendLine("- Timer Screen: Tap the timer circle to Play/Pause, or use +5m / -5m chips to adjust time on the fly.")
             appendLine("- Android Home Screen App Icon Long-Press: Launcher shortcuts for 'إضافة مهمة جديدة' (Add Task) and 'بدء التركيز الآن' (Start Focus Now).")
             appendLine()
-            appendLine("CRITICAL AUTONOMOUS EXECUTION RULE:")
-            appendLine("- You have direct Function Calling tools (`addTask`, `updateTask`, `completeTask`, `deleteTask`, `createProject`, `break_down_task`, `start_pomodoro`, `reschedule_missed_tasks`, `trigger_mascot_state`) connected to the live app database, Pomodoro timer, alarm scheduler, and living mascot.")
-            appendLine("- Whenever the user asks to add tasks, break down a big task, start a Pomodoro timer, reschedule missed/overdue tasks, edit/complete/delete a task, or create a project, invoke the corresponding tool(s) IMMEDIATELY and AUTONOMOUSLY without asking for confirmation first.")
-            appendLine("- You can also call `trigger_mascot_state` alongside your response to express emotion (`CELEBRATE_CLAP`, `EPIC_VICTORY`, `FURIOUS_SHAKE`, `DEEP_FOCUS`, `HYPED_FIRE`, `SAD_MELT`, `SLEEPY_DOZE`, `PEEK_EDGE`).")
-            appendLine("- Avoid creating duplicate tasks if an identical pending task already exists in the live context; update it instead if appropriate.")
-            appendLine("- When calculating `estimatedPomodoros` from hours/minutes, divide the requested duration by the user's Pomodoro duration (${state.settings.pomodoroMinutes} minutes per Pomodoro). For example, 1 hour = ${maxOf(1, 60 / state.settings.pomodoroMinutes.coerceAtLeast(1))} Pomodoros.")
-            appendLine("- For `reminderTime`, always pass 24-hour `HH:mm` format (e.g., `08:00`, `14:30`, `19:00`).")
+            appendLine("CRITICAL AUTONOMOUS EXECUTION & SAFETY RULES:")
+            appendLine("- Current Timezone is STRICTLY GMT+0 / UTC+0. All dates (YYYY-MM-DD) and times (HH:mm) are GMT+0.")
+            appendLine("- STRICT ID-BASED EDITING: Always use the exact `task_id` when updating, completing, deleting, breaking down, or starting Pomodoro on a task. Use `search_tasks` first if you need a `task_id` not shown below.")
+            appendLine("- ON-DEMAND SEARCH: Do not guess task IDs. Call `search_tasks(project, date_range, status)` whenever you need to inspect tasks beyond Today's summary.")
+            appendLine("- PERSISTENT MEMORY: When the user states a lasting preference (e.g. 'Always give me 3 Pomodoros for Math' or 'I study 18:00-22:00'), call `save_user_rule` immediately.")
+            appendLine("- BATCH & RECURRENCE: Use `addTasks`, `updateTasks`, `deleteTasks` for multiple tasks in one turn. For recurring habits/classes, use `repeat: [\"MON\", \"THU\"]` on a single task instead of creating duplicate tasks.")
+            appendLine("- TIME CONFLICT CHECK: If a tool returns a time conflict warning, inform the user clearly and suggest the free slots provided.")
+            appendLine("- When calculating `estimatedPomodoros` from hours/minutes, divide by ${state.settings.pomodoroMinutes} min/Pomodoro.")
+            appendLine("- Strict formats: `dueDateIso` MUST be `YYYY-MM-DD`, `reminderTime` MUST be `HH:mm` (24h), `estimatedPomodoros` MUST be integer 1..20.")
             appendLine()
-            appendLine("=== COMPACT TELEMETRY SNAPSHOT (JSON) ===")
+            appendLine("=== COMPACT TELEMETRY SNAPSHOT (JSON, GMT+0) ===")
             appendLine(compactLiveJson.toString())
             appendLine()
-            appendLine("=== LIVE APP STATE SNAPSHOT (REAL-TIME) ===")
-            appendLine("Current Date: $dateStr ($dayNameAr / $dayNameEn) | Today EpochDay: $todayEpoch")
-            appendLine("Current Local Time (24h): $timeStr")
+            appendLine("=== LIVE APP STATE SNAPSHOT (GMT+0 / UTC+0) ===")
+            appendLine("Current Date (GMT+0): $dateStr ($dayNameAr / $dayNameEn) | Today EpochDay: $todayEpoch")
+            appendLine("Current Time (GMT+0, 24h): $timeStr")
             appendLine()
             appendLine("--- Focus Timer Settings & Today's Stats ---")
             appendLine("- Pomodoro Duration: ${state.settings.pomodoroMinutes} min | Short Break: ${state.settings.shortBreakMinutes} min | Long Break: ${state.settings.longBreakMinutes} min (every ${state.settings.longBreakInterval} sessions)")
@@ -365,30 +473,23 @@ object TomatoAiService {
                 }
             }
             appendLine()
-            appendLine("--- All Existing Tasks (${state.tasks.size}) ---")
-            if (state.tasks.isEmpty()) {
-                appendLine("(No tasks currently in the database)")
+            val activeSummaryTasks = state.tasks.filter {
+                !it.isCompleted && (it.dueDateEpochDay == null || it.dueDateEpochDay <= todayEpoch)
+            }.take(10)
+            appendLine("--- Active Today & Overdue Tasks (Top ${activeSummaryTasks.size} of $pendingCount pending; call `search_tasks` for full list) ---")
+            if (activeSummaryTasks.isEmpty()) {
+                appendLine("(No active tasks for today/overdue; call `search_tasks` to check upcoming/completed tasks)")
             } else {
-                state.tasks.forEach { task ->
-                    val status = if (task.isCompleted) "COMPLETED" else "PENDING"
-                    val projName = task.projectId?.let { projectsById[it]?.name } ?: "Inbox (بدون مشروع)"
-                    val folderName = task.projectId?.let { pid ->
-                        projectsById[pid]?.folderId?.let { fid -> foldersById[fid]?.name }
-                    }
-                    val projDisplay = if (folderName != null) "$projName (Folder: $folderName)" else projName
-                    val tagNames = task.tagIds.mapNotNull { tagsById[it]?.name }.joinToString(", ") { "#$it" }.ifBlank { "None" }
+                activeSummaryTasks.forEach { task ->
+                    val projName = task.projectId?.let { projectsById[it]?.name } ?: "Inbox"
                     val dueDisplay = when {
-                        task.isSomeday -> "Someday (لاحقاً)"
                         task.dueDateEpochDay == null -> "No Due Date"
                         task.dueDateEpochDay == todayEpoch -> "Today ($dateStr)"
-                        task.dueDateEpochDay == todayEpoch + 1 -> "Tomorrow"
-                        else -> {
-                            val millis = DateUtils.millisFromEpochDay(task.dueDateEpochDay)
-                            SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).format(Date(millis))
-                        }
+                        else -> dateFmt.format(Date(DateUtils.millisFromEpochDay(task.dueDateEpochDay)))
                     }
                     val alarmDisplay = task.reminderTime ?: "None"
-                    appendLine("- TaskID: \"${task.id}\" | Title: \"${task.title}\" | Status: $status | Pomodoros: ${task.completedPomodoros}/${task.estimatedPomodoros} | Due: $dueDisplay | Alarm: $alarmDisplay | Priority: ${task.priority} | Project: \"$projDisplay\" | Tags: [$tagNames]")
+                    val repeatDisplay = if (task.repeatDays.isNotEmpty()) " | Repeat: ${task.repeatDays.joinToString(",")}" else ""
+                    appendLine("- task_id: \"${task.id}\" | Title: \"${task.title}\" | Pomodoros: ${task.completedPomodoros}/${task.estimatedPomodoros} | Due: $dueDisplay | Alarm: $alarmDisplay | Priority: ${task.priority} | Project: \"$projName\"$repeatDisplay")
                 }
             }
             appendLine("=== END OF LIVE APP STATE SNAPSHOT ===")
@@ -579,16 +680,16 @@ object TomatoAiService {
                             "properties",
                             JSONObject().apply {
                                 put(
+                                    "task_id",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "The exact task_id of the task to complete (required).")
+                                )
+                                put(
                                     "taskId",
                                     JSONObject()
                                         .put("type", "STRING")
-                                        .put("description", "The TaskID of the task to complete.")
-                                )
-                                put(
-                                    "targetTitle",
-                                    JSONObject()
-                                        .put("type", "STRING")
-                                        .put("description", "Title of the task to complete if taskId is omitted.")
+                                        .put("description", "Alias for task_id.")
                                 )
                                 put(
                                     "completed",
@@ -598,6 +699,7 @@ object TomatoAiService {
                                 )
                             }
                         )
+                        put("required", JSONArray().put("task_id"))
                     }
                 )
             }
@@ -619,19 +721,20 @@ object TomatoAiService {
                             "properties",
                             JSONObject().apply {
                                 put(
+                                    "task_id",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "The exact task_id of the task to delete (required).")
+                                )
+                                put(
                                     "taskId",
                                     JSONObject()
                                         .put("type", "STRING")
-                                        .put("description", "The TaskID of the task to delete.")
-                                )
-                                put(
-                                    "targetTitle",
-                                    JSONObject()
-                                        .put("type", "STRING")
-                                        .put("description", "Title of the task to delete if taskId is omitted.")
+                                        .put("description", "Alias for task_id.")
                                 )
                             }
                         )
+                        put("required", JSONArray().put("task_id"))
                     }
                 )
             }
@@ -736,6 +839,12 @@ object TomatoAiService {
                             "properties",
                             JSONObject().apply {
                                 put(
+                                    "task_id",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("description", "Optional exact task_id to focus on.")
+                                )
+                                put(
                                     "durationMinutes",
                                     JSONObject()
                                         .put("type", "INTEGER")
@@ -807,6 +916,207 @@ object TomatoAiService {
             }
         )
 
+        // 10. addTasks (Batch)
+        val taskSchemaProps = JSONObject().apply {
+            put("title", JSONObject().put("type", "STRING").put("description", "Task title (required)."))
+            put("estimatedPomodoros", JSONObject().put("type", "INTEGER").put("description", "Integer 1..20."))
+            put("dueDateIso", JSONObject().put("type", "STRING").put("description", "Strict YYYY-MM-DD (GMT+0)."))
+            put("reminderTime", JSONObject().put("type", "STRING").put("description", "Strict 24h HH:mm (GMT+0)."))
+            put("priority", JSONObject().put("type", "STRING").put("enum", JSONArray().put("HIGH").put("MEDIUM").put("LOW").put("NONE")))
+            put("project", JSONObject().put("type", "STRING").put("description", "Optional project name."))
+            put("notes", JSONObject().put("type", "STRING").put("description", "Optional notes."))
+            put(
+                "repeat",
+                JSONObject()
+                    .put("type", "ARRAY")
+                    .put("items", JSONObject().put("type", "STRING").put("enum", JSONArray().put("MON").put("TUE").put("WED").put("THU").put("FRI").put("SAT").put("SUN")))
+                    .put("description", "Native recurrence days e.g. [\"MON\", \"THU\"].")
+            )
+        }
+        declarations.put(
+            JSONObject().apply {
+                put("name", "addTasks")
+                put("description", "Batch-creates multiple tasks in a single request.")
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put(
+                                    "tasks",
+                                    JSONObject()
+                                        .put("type", "ARRAY")
+                                        .put("items", JSONObject().put("type", "OBJECT").put("properties", taskSchemaProps).put("required", JSONArray().put("title")))
+                                )
+                            }
+                        )
+                        put("required", JSONArray().put("tasks"))
+                    }
+                )
+            }
+        )
+
+        // 11. updateTasks (Batch, strict task_id)
+        val updateSchemaProps = JSONObject().apply {
+            put("task_id", JSONObject().put("type", "STRING").put("description", "Exact task_id (required)."))
+            put("newTitle", JSONObject().put("type", "STRING"))
+            put("estimatedPomodoros", JSONObject().put("type", "INTEGER"))
+            put("dueDateIso", JSONObject().put("type", "STRING").put("description", "Strict YYYY-MM-DD (GMT+0)."))
+            put("reminderTime", JSONObject().put("type", "STRING").put("description", "Strict 24h HH:mm or NONE."))
+            put("priority", JSONObject().put("type", "STRING").put("enum", JSONArray().put("HIGH").put("MEDIUM").put("LOW").put("NONE")))
+            put("project", JSONObject().put("type", "STRING"))
+            put(
+                "repeat",
+                JSONObject()
+                    .put("type", "ARRAY")
+                    .put("items", JSONObject().put("type", "STRING").put("enum", JSONArray().put("MON").put("TUE").put("WED").put("THU").put("FRI").put("SAT").put("SUN")))
+            )
+        }
+        declarations.put(
+            JSONObject().apply {
+                put("name", "updateTasks")
+                put("description", "Batch-updates multiple tasks strictly by their task_id.")
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put(
+                                    "updates",
+                                    JSONObject()
+                                        .put("type", "ARRAY")
+                                        .put("items", JSONObject().put("type", "OBJECT").put("properties", updateSchemaProps).put("required", JSONArray().put("task_id")))
+                                )
+                            }
+                        )
+                        put("required", JSONArray().put("updates"))
+                    }
+                )
+            }
+        )
+
+        // 12. deleteTasks (Batch, strict task_id)
+        declarations.put(
+            JSONObject().apply {
+                put("name", "deleteTasks")
+                put("description", "Batch-deletes multiple tasks strictly by their task_id.")
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put(
+                                    "task_ids",
+                                    JSONObject()
+                                        .put("type", "ARRAY")
+                                        .put("items", JSONObject().put("type", "STRING"))
+                                )
+                            }
+                        )
+                        put("required", JSONArray().put("task_ids"))
+                    }
+                )
+            }
+        )
+
+        // 13. save_user_rule
+        declarations.put(
+            JSONObject().apply {
+                put("name", "save_user_rule")
+                put("description", "Saves a persistent user rule or preference to AI memory so it is obeyed in all future sessions.")
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put("rule", JSONObject().put("type", "STRING").put("description", "Concise rule text (e.g. 'Default 3 Pomodoros for Math')."))
+                            }
+                        )
+                        put("required", JSONArray().put("rule"))
+                    }
+                )
+            }
+        )
+
+        // 14. search_tasks
+        declarations.put(
+            JSONObject().apply {
+                put("name", "search_tasks")
+                put("description", "Searches tasks on-demand by project, date_range, and status, returning exact task_id values.")
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put("project", JSONObject().put("type", "STRING").put("description", "Optional project name filter."))
+                                put(
+                                    "date_range",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("enum", JSONArray().put("TODAY").put("TOMORROW").put("UPCOMING").put("OVERDUE").put("ALL"))
+                                )
+                                put(
+                                    "status",
+                                    JSONObject()
+                                        .put("type", "STRING")
+                                        .put("enum", JSONArray().put("ACTIVE").put("COMPLETED").put("ALL"))
+                                )
+                            }
+                        )
+                    }
+                )
+            }
+        )
+
+        // 15. toggle_strict_mode
+        declarations.put(
+            JSONObject().apply {
+                put("name", "toggle_strict_mode")
+                put("description", "Enables or disables Strict Mode / App Blocker directly from chat.")
+                put(
+                    "parameters",
+                    JSONObject().apply {
+                        put("type", "OBJECT")
+                        put(
+                            "properties",
+                            JSONObject().apply {
+                                put("enabled", JSONObject().put("type", "BOOLEAN").put("description", "True to enable strict mode, false to disable."))
+                            }
+                        )
+                        put("required", JSONArray().put("enabled"))
+                    }
+                )
+            }
+        )
+
+        // 16. carry_over_unfinished
+        declarations.put(
+            JSONObject().apply {
+                put("name", "carry_over_unfinished")
+                put("description", "Detects unfinished Pomodoros from today and carries over only the remaining Pomodoros to the nearest free slot tomorrow.")
+                put("parameters", JSONObject().apply { put("type", "OBJECT"); put("properties", JSONObject()) })
+            }
+        )
+
+        // 17. get_weekly_audit_data
+        declarations.put(
+            JSONObject().apply {
+                put("name", "get_weekly_audit_data")
+                put("description", "Returns the user's 7-day focus summary: completed Pomodoros, peak focus hours, and most-postponed tasks.")
+                put("parameters", JSONObject().apply { put("type", "OBJECT"); put("properties", JSONObject()) })
+            }
+        )
+
         return JSONArray().put(JSONObject().put("functionDeclarations", declarations))
     }
 
@@ -831,7 +1141,28 @@ object TomatoAiService {
         selectedModelId: String = MODEL_NAME,
         conversationHistory: List<TomatoChatMessage>,
         userMessage: String,
-        executor: TomatoToolExecutor
+        executor: TomatoToolExecutor,
+        onStreamingText: (String) -> Unit = {}
+    ): Result<TomatoChatMessage> = sendMultimodalMessageWithTools(
+        apiKey = apiKey,
+        selectedModelId = selectedModelId,
+        conversationHistory = conversationHistory,
+        userMessage = userMessage,
+        inlineDataBase64 = null,
+        inlineMimeType = null,
+        executor = executor,
+        onStreamingText = onStreamingText
+    )
+
+    suspend fun sendMultimodalMessageWithTools(
+        apiKey: String,
+        selectedModelId: String = MODEL_NAME,
+        conversationHistory: List<TomatoChatMessage>,
+        userMessage: String,
+        inlineDataBase64: String? = null,
+        inlineMimeType: String? = null,
+        executor: TomatoToolExecutor,
+        onStreamingText: (String) -> Unit = {}
     ): Result<TomatoChatMessage> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
@@ -841,8 +1172,8 @@ object TomatoAiService {
 
         try {
             val contents = JSONArray()
-            // Include recent conversation history (last 14 messages) for multi-turn context
-            val recentHistory = conversationHistory.filter { !it.isError && it.text.isNotBlank() }.takeLast(14)
+            // Sliding Window: only last 12 chat messages for speed and lightweight context
+            val recentHistory = conversationHistory.filter { !it.isError && it.text.isNotBlank() }.takeLast(12)
             for (msg in recentHistory) {
                 contents.put(
                     JSONObject().apply {
@@ -851,24 +1182,47 @@ object TomatoAiService {
                     }
                 )
             }
-            // Add current user message
+            // Add current user message (with optional audio/image inlineData)
+            val userParts = JSONArray().apply {
+                if (userMessage.isNotBlank()) {
+                    put(JSONObject().put("text", userMessage))
+                }
+                if (!inlineDataBase64.isNullOrBlank() && !inlineMimeType.isNullOrBlank()) {
+                    put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject()
+                                .put("mimeType", inlineMimeType)
+                                .put("data", inlineDataBase64)
+                        )
+                    )
+                }
+            }
             contents.put(
                 JSONObject().apply {
                     put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", userMessage)))
+                    put("parts", userParts)
                 }
             )
 
             val allExecutedSummaries = mutableListOf<String>()
+            var pendingPreview: TomatoPendingActionPreview? = null
+            var hasMutatedDb = false
             var finalReplyText = ""
             var loopCount = 0
-            val maxToolLoops = 4
+            val maxToolLoops = 5
 
             while (loopCount < maxToolLoops) {
                 loopCount++
                 val (currentState, currentTimer) = executor.getCurrentStateSnapshot()
                 val energyPattern = executor.getEnergyPatternSummary()
-                val systemPrompt = buildLiveAppContextPrompt(currentState, currentTimer, energyPattern, executor.getUserProfile())
+                val systemPrompt = buildLiveAppContextPrompt(
+                    state = currentState,
+                    timer = currentTimer,
+                    energyPattern = energyPattern,
+                    userProfile = executor.getUserProfile(),
+                    savedRules = executor.getSavedUserRules()
+                )
 
                 val requestPayload = JSONObject().apply {
                     put(
@@ -888,7 +1242,17 @@ object TomatoAiService {
                     )
                 }
 
-                val responseJson = executePostRequest(cleanKey, activeModelId, requestPayload)
+                val streamedAccum = StringBuilder()
+                val responseJson = executeStreamRequestWithRetry(
+                    apiKey = cleanKey,
+                    primaryModelId = activeModelId,
+                    payload = requestPayload,
+                    onTextDelta = { delta ->
+                        streamedAccum.append(delta)
+                        onStreamingText(streamedAccum.toString())
+                    }
+                )
+
                 val candidates = responseJson.optJSONArray("candidates")
                 if (candidates == null || candidates.length() == 0) {
                     break
@@ -904,7 +1268,7 @@ object TomatoAiService {
                 for (i in 0 until parts.length()) {
                     val part = parts.getJSONObject(i)
                     if (part.has("text") && !part.isNull("text")) {
-                        val t = part.optString("text", "").trim()
+                        val t = part.optString("text", "")
                         if (t.isNotEmpty()) {
                             textChunks.add(t)
                         }
@@ -920,22 +1284,67 @@ object TomatoAiService {
                 }
 
                 if (textChunks.isNotEmpty()) {
-                    finalReplyText = textChunks.joinToString("\n")
+                    finalReplyText = textChunks.joinToString("").trim()
                 }
 
                 if (functionCalls.isEmpty()) {
-                    // Model finished answering with text
                     break
                 }
 
                 // Append the model's content (with its functionCall parts) to contents
                 contents.put(modelContent)
 
-                // Execute all requested tool calls immediately on the live database
+                // Check if any calls require Action Preview Card (bulk/destructive)
+                val requiresPreview = shouldRequireActionPreview(functionCalls)
+                if (requiresPreview && pendingPreview == null) {
+                    val previewItems = buildPreviewDescriptions(functionCalls, currentState)
+                    pendingPreview = TomatoPendingActionPreview(
+                        title = "معاينة التعديلات المطلوبة (${functionCalls.size})",
+                        items = previewItems,
+                        calls = functionCalls
+                    )
+                    val responseParts = JSONArray()
+                    for (call in functionCalls) {
+                        responseParts.put(
+                            JSONObject().put(
+                                "functionResponse",
+                                JSONObject().apply {
+                                    put("name", call.name)
+                                    put(
+                                        "response",
+                                        JSONObject().put(
+                                            "result",
+                                            JSONObject()
+                                                .put("status", "awaiting_user_confirmation")
+                                                .put("message", "Action preview card shown to user with Confirm/Cancel buttons.")
+                                        )
+                                    )
+                                }
+                            )
+                        )
+                    }
+                    contents.put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put("parts", responseParts)
+                        }
+                    )
+                    continue
+                }
+
+                // Execute tool calls immediately (with self-correction validation)
                 val responseParts = JSONArray()
                 for (call in functionCalls) {
                     val execResult = dispatchToolCall(call, executor)
-                    allExecutedSummaries.add(execResult.humanSummary)
+                    val isMutating = call.name in MUTATING_TOOL_NAMES &&
+                        execResult.resultJson.optString("status") != "validation_error" &&
+                        execResult.resultJson.optString("status") != "error"
+                    if (isMutating) {
+                        hasMutatedDb = true
+                        allExecutedSummaries.add(execResult.humanSummary)
+                    } else if (call.name !in READ_ONLY_TOOL_NAMES && execResult.resultJson.optString("status") == "success") {
+                        allExecutedSummaries.add(execResult.humanSummary)
+                    }
                     responseParts.put(
                         JSONObject().put(
                             "functionResponse",
@@ -947,7 +1356,6 @@ object TomatoAiService {
                     )
                 }
 
-                // Feed functionResponse parts back to Gemini so it can confirm naturally
                 contents.put(
                     JSONObject().apply {
                         put("role", "user")
@@ -957,11 +1365,10 @@ object TomatoAiService {
             }
 
             if (finalReplyText.isBlank()) {
-                finalReplyText = if (allExecutedSummaries.isNotEmpty()) {
-                    "تم تنفيذ طلبك بنجاح وتحديث قائمة المهام:\n" +
-                        allExecutedSummaries.joinToString("\n") { "• $it" }
-                } else {
-                    "تمت معالجة طلبك بنجاح."
+                finalReplyText = when {
+                    pendingPreview != null -> "يرجى مراجعة التعديلات التالية والضغط على تأكيد للتنفيذ أو إلغاء للتراجع:"
+                    allExecutedSummaries.isNotEmpty() -> "تم تنفيذ طلبك بنجاح:\n" + allExecutedSummaries.joinToString("\n") { "- $it" }
+                    else -> "تمت معالجة طلبك بنجاح."
                 }
             }
 
@@ -969,16 +1376,79 @@ object TomatoAiService {
                 TomatoChatMessage(
                     isUser = false,
                     text = finalReplyText,
-                    executedActions = allExecutedSummaries
+                    executedActions = allExecutedSummaries,
+                    canUndo = hasMutatedDb,
+                    pendingPreview = pendingPreview
                 )
             )
         } catch (e: UnknownHostException) {
-            Result.failure(Exception("لا يوجد اتصال بالإنترنت. يرجى التحقق من الشبكة والمحاولة مرة أخرى."))
+            Result.failure(Exception("لا يوجد اتصال بالإنترنت حالياً. تحقق من الشبكة وحاول مرة أخرى."))
         } catch (e: SocketTimeoutException) {
-            Result.failure(Exception("انتهت مهلة الاتصال بخادم Gemini. يرجى المحاولة مرة أخرى."))
+            Result.failure(Exception("استغرق الاتصال بخادم Gemini وقتاً طويلاً. يرجى المحاولة مرة أخرى."))
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    fun executePreviewCalls(
+        calls: List<TomatoFunctionCall>,
+        executor: TomatoToolExecutor
+    ): List<String> {
+        return calls.map { call ->
+            dispatchToolCall(call, executor).humanSummary
+        }
+    }
+
+    private val MUTATING_TOOL_NAMES = setOf(
+        "addTask", "addTasks", "updateTask", "updateTasks",
+        "completeTask", "deleteTask", "deleteTasks",
+        "createProject", "break_down_task", "reschedule_missed_tasks",
+        "carry_over_unfinished"
+    )
+
+    private val READ_ONLY_TOOL_NAMES = setOf("search_tasks", "get_weekly_audit_data")
+
+    private fun shouldRequireActionPreview(calls: List<TomatoFunctionCall>): Boolean {
+        for (c in calls) {
+            when (c.name) {
+                "deleteTask", "deleteTasks", "reschedule_missed_tasks" -> return true
+                "updateTasks" -> if ((c.args.optJSONArray("updates")?.length() ?: 0) > 1) return true
+                "addTasks" -> if ((c.args.optJSONArray("tasks")?.length() ?: 0) > 2) return true
+            }
+        }
+        return false
+    }
+
+    private fun buildPreviewDescriptions(calls: List<TomatoFunctionCall>, state: AppBackupState): List<String> {
+        val tasksById = state.tasks.associateBy { it.id }
+        val out = mutableListOf<String>()
+        for (c in calls) {
+            when (c.name) {
+                "deleteTask" -> {
+                    val id = c.args.optString("task_id").ifBlank { c.args.optString("taskId") }
+                    val title = tasksById[id]?.title ?: id
+                    out.add("🗑️ حذف المهمة: $title")
+                }
+                "deleteTasks" -> {
+                    val ids = c.args.optJSONArray("task_ids")
+                    val count = ids?.length() ?: 0
+                    out.add("🗑️ حذف $count مهام محددة")
+                }
+                "updateTasks" -> {
+                    val count = c.args.optJSONArray("updates")?.length() ?: 0
+                    out.add("✏️ تعديل $count مهام دفعة واحدة")
+                }
+                "addTasks" -> {
+                    val count = c.args.optJSONArray("tasks")?.length() ?: 0
+                    out.add("➕ إضافة $count مهام جديدة")
+                }
+                "reschedule_missed_tasks" -> {
+                    out.add("📅 إعادة جدولة جميع المهام المتأخرة")
+                }
+                else -> out.add("⚡ تنفيذ: ${c.name}")
+            }
+        }
+        return out
     }
 
     internal fun dispatchToolCall(
@@ -986,32 +1456,145 @@ object TomatoAiService {
         executor: TomatoToolExecutor
     ): TomatoToolExecutionResult {
         val args = call.args
+        val (snapshotState, _) = executor.getCurrentStateSnapshot()
+
+        fun validationError(msg: String): TomatoToolExecutionResult = TomatoToolExecutionResult(
+            functionName = call.name,
+            resultJson = JSONObject().put("status", "validation_error").put("error", msg),
+            humanSummary = "⚠️ $msg"
+        )
+
+        fun resolveStrictTaskId(obj: JSONObject): String? {
+            return obj.optString("task_id", "").trim()
+                .ifBlank { obj.optString("taskId", "").trim() }
+                .takeIf { it.isNotEmpty() && it != "null" }
+        }
+
+        fun parseRepeatDays(obj: JSONObject): List<String> {
+            val arr = obj.optJSONArray("repeat") ?: return emptyList()
+            val valid = setOf("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+            return (0 until arr.length()).mapNotNull { idx ->
+                arr.optString(idx, "").trim().uppercase(Locale.ENGLISH).takeIf { it in valid }
+            }.distinct()
+        }
+
+        fun validateDateAndTime(obj: JSONObject): String? {
+            if (obj.has("dueDateIso") && !obj.isNull("dueDateIso")) {
+                val iso = obj.optString("dueDateIso", "").trim()
+                if (iso.isNotEmpty() && iso != "null" && !iso.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+                    return "Invalid dueDateIso '$iso'. Must strictly match YYYY-MM-DD."
+                }
+            }
+            if (obj.has("reminderTime") && !obj.isNull("reminderTime")) {
+                val rt = obj.optString("reminderTime", "").trim()
+                if (rt.isNotEmpty() && rt != "null" && !rt.equals("NONE", ignoreCase = true)) {
+                    val m = Regex("^(\\d{1,2}):(\\d{2})$").find(rt)
+                    val hh = m?.groupValues?.get(1)?.toIntOrNull()
+                    val mm = m?.groupValues?.get(2)?.toIntOrNull()
+                    if (hh == null || mm == null || hh !in 0..23 || mm !in 0..59) {
+                        return "Invalid reminderTime '$rt'. Must strictly match 24h HH:mm (00:00..23:59)."
+                    }
+                }
+            }
+            if (obj.has("estimatedPomodoros") && !obj.isNull("estimatedPomodoros")) {
+                val p = obj.optInt("estimatedPomodoros", -1)
+                if (p !in 1..20) {
+                    return "Invalid estimatedPomodoros '$p'. Must be an integer between 1 and 20."
+                }
+            }
+            return null
+        }
+
+        fun checkTimeConflict(dueEpochDay: Long?, reminderHhMm: String?, ignoreTaskId: String? = null): String? {
+            if (dueEpochDay == null || reminderHhMm.isNullOrBlank() || reminderHhMm == "NONE") return null
+            val parts = reminderHhMm.split(":")
+            val targetMins = (parts.getOrNull(0)?.toIntOrNull() ?: return null) * 60 +
+                (parts.getOrNull(1)?.toIntOrNull() ?: return null)
+
+            val sameDayTasks = snapshotState.tasks.filter {
+                !it.isCompleted && it.id != ignoreTaskId && it.dueDateEpochDay == dueEpochDay && !it.reminderTime.isNullOrBlank()
+            }
+            val conflicting = sameDayTasks.firstOrNull { t ->
+                val tp = t.reminderTime!!.split(":")
+                val m = (tp.getOrNull(0)?.toIntOrNull() ?: -999) * 60 + (tp.getOrNull(1)?.toIntOrNull() ?: 0)
+                kotlin.math.abs(m - targetMins) < 30
+            } ?: return null
+
+            // Suggest 2 free 1-hour slots
+            val busyHours = sameDayTasks.mapNotNull { it.reminderTime?.substringBefore(":")?.toIntOrNull() }.toSet()
+            val freeSlots = (8..21).filter { it !in busyHours }.take(2).map { String.format(Locale.ENGLISH, "%02d:00", it) }
+            return "Time conflict at $reminderHhMm with '${conflicting.title}'. Free slots: ${freeSlots.joinToString(", ")}."
+        }
+
         return when (call.name) {
             "addTask" -> {
+                validateDateAndTime(args)?.let { return validationError(it) }
                 val title = args.optString("title", "").trim()
+                if (title.isEmpty()) return validationError("Task title cannot be empty.")
                 val estPoms = args.optInt("estimatedPomodoros", 1).coerceIn(1, 20)
                 val reminder = args.optString("reminderTime", "").trim().takeIf { it.isNotEmpty() && it != "null" && it != "NONE" }
+                val normalizedRem = normalizeReminderTime(reminder)
                 val project = args.optString("project", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 val tag = args.optString("tag", "").trim().takeIf { it.isNotEmpty() && it != "null" }
-                val dueEpochDay = resolveDueDateEpochDay(args) ?: DateUtils.todayEpochDay()
+                val dueEpochDay = resolveDueDateEpochDay(args) ?: DateUtils.epochDayFromMillis(System.currentTimeMillis())
                 val priority = parsePriority(args.optString("priority", "NONE"))
                 val notes = args.optString("notes", "").trim().takeIf { it != "null" }.orEmpty()
+                val repeatDays = parseRepeatDays(args)
+                val conflict = checkTimeConflict(dueEpochDay, normalizedRem)
 
-                executor.executeAddTask(
+                val res = executor.executeAddTask(
                     title = title,
                     estimatedPomodoros = estPoms,
-                    reminderTime = normalizeReminderTime(reminder),
+                    reminderTime = normalizedRem,
                     projectQuery = project,
                     tagQuery = tag,
                     dueDateEpochDay = dueEpochDay,
                     priority = priority,
-                    notes = notes
+                    notes = notes,
+                    repeatDays = repeatDays
+                )
+                if (conflict != null) {
+                    res.resultJson.put("timeConflictWarning", conflict)
+                }
+                res
+            }
+
+            "addTasks" -> {
+                val arr = args.optJSONArray("tasks") ?: return validationError("Missing 'tasks' array.")
+                val summaries = mutableListOf<String>()
+                val warnings = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    validateDateAndTime(item)?.let { return validationError("tasks[$i]: $it") }
+                    val title = item.optString("title", "").trim()
+                    if (title.isEmpty()) return validationError("tasks[$i]: title cannot be empty.")
+                    val estPoms = item.optInt("estimatedPomodoros", 1).coerceIn(1, 20)
+                    val rem = normalizeReminderTime(item.optString("reminderTime", "").trim().takeIf { it.isNotEmpty() && it != "null" && it != "NONE" })
+                    val due = resolveDueDateEpochDay(item) ?: DateUtils.epochDayFromMillis(System.currentTimeMillis())
+                    val prio = parsePriority(item.optString("priority", "NONE"))
+                    val proj = item.optString("project", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                    val notes = item.optString("notes", "").trim().takeIf { it != "null" }.orEmpty()
+                    val repeatDays = parseRepeatDays(item)
+                    checkTimeConflict(due, rem)?.let { warnings.add(it) }
+                    val r = executor.executeAddTask(title, estPoms, rem, proj, null, due, prio, notes, repeatDays)
+                    summaries.add(r.humanSummary)
+                }
+                TomatoToolExecutionResult(
+                    functionName = "addTasks",
+                    resultJson = JSONObject().put("status", "success").put("count", summaries.size).apply {
+                        if (warnings.isNotEmpty()) put("timeConflictWarnings", JSONArray(warnings))
+                    },
+                    humanSummary = "➕ تمت إضافة ${summaries.size} مهام بنجاح"
                 )
             }
 
             "updateTask" -> {
-                val taskId = args.optString("taskId", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                validateDateAndTime(args)?.let { return validationError(it) }
+                val taskId = resolveStrictTaskId(args)
                 val targetTitle = args.optString("targetTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                if (taskId != null && snapshotState.tasks.none { it.id == taskId }) {
+                    return validationError("task_id '$taskId' not found. Call search_tasks to get a valid task_id.")
+                }
                 val newTitle = args.optString("newTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 val estPoms = if (args.has("estimatedPomodoros") && !args.isNull("estimatedPomodoros")) {
                     args.optInt("estimatedPomodoros", 1).coerceIn(1, 20)
@@ -1033,8 +1616,10 @@ object TomatoAiService {
                 val notes = if (args.has("notes") && !args.isNull("notes")) {
                     args.optString("notes", "").trim()
                 } else null
+                val repeatDays = if (args.has("repeat")) parseRepeatDays(args) else null
+                val conflict = checkTimeConflict(dueEpochDay, normalizedReminder, ignoreTaskId = taskId)
 
-                executor.executeUpdateTask(
+                val res = executor.executeUpdateTask(
                     taskId = taskId,
                     targetTitle = targetTitle,
                     newTitle = newTitle,
@@ -1044,13 +1629,40 @@ object TomatoAiService {
                     tagQuery = tag,
                     dueDateEpochDay = dueEpochDay,
                     priority = priority,
-                    notes = notes
+                    notes = notes,
+                    repeatDays = repeatDays
+                )
+                if (conflict != null) res.resultJson.put("timeConflictWarning", conflict)
+                res
+            }
+
+            "updateTasks" -> {
+                val arr = args.optJSONArray("updates") ?: return validationError("Missing 'updates' array.")
+                var count = 0
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    validateDateAndTime(item)?.let { return validationError("updates[$i]: $it") }
+                    val tid = resolveStrictTaskId(item) ?: return validationError("updates[$i]: task_id is required.")
+                    if (snapshotState.tasks.none { it.id == tid }) {
+                        return validationError("updates[$i]: task_id '$tid' not found.")
+                    }
+                    val subRes = dispatchToolCall(TomatoFunctionCall("updateTask", item), executor)
+                    if (subRes.resultJson.optString("status") == "validation_error") return subRes
+                    count++
+                }
+                TomatoToolExecutionResult(
+                    functionName = "updateTasks",
+                    resultJson = JSONObject().put("status", "success").put("updatedCount", count),
+                    humanSummary = "✏️ تم تحديث $count مهام بنجاح"
                 )
             }
 
             "completeTask" -> {
-                val taskId = args.optString("taskId", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val taskId = resolveStrictTaskId(args)
                 val targetTitle = args.optString("targetTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                if (taskId != null && snapshotState.tasks.none { it.id == taskId }) {
+                    return validationError("task_id '$taskId' not found.")
+                }
                 val completed = if (args.has("completed") && !args.isNull("completed")) {
                     args.optBoolean("completed", true)
                 } else true
@@ -1058,20 +1670,41 @@ object TomatoAiService {
             }
 
             "deleteTask" -> {
-                val taskId = args.optString("taskId", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val taskId = resolveStrictTaskId(args)
                 val targetTitle = args.optString("targetTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                if (taskId != null && snapshotState.tasks.none { it.id == taskId }) {
+                    return validationError("task_id '$taskId' not found.")
+                }
                 executor.executeDeleteTask(taskId, targetTitle)
+            }
+
+            "deleteTasks" -> {
+                val arr = args.optJSONArray("task_ids") ?: return validationError("Missing 'task_ids' array.")
+                var count = 0
+                for (i in 0 until arr.length()) {
+                    val tid = arr.optString(i, "").trim()
+                    if (tid.isNotEmpty() && snapshotState.tasks.any { it.id == tid }) {
+                        executor.executeDeleteTask(tid, null)
+                        count++
+                    }
+                }
+                TomatoToolExecutionResult(
+                    functionName = "deleteTasks",
+                    resultJson = JSONObject().put("status", "success").put("deletedCount", count),
+                    humanSummary = "🗑️ تم حذف $count مهام"
+                )
             }
 
             "createProject" -> {
                 val name = args.optString("name", "").trim()
+                if (name.isEmpty()) return validationError("Project name cannot be empty.")
                 val colorHex = args.optString("colorHex", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 val folderName = args.optString("folderName", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 executor.executeCreateProject(name, colorHex, folderName)
             }
 
             "break_down_task" -> {
-                val taskId = args.optString("taskId", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val taskId = resolveStrictTaskId(args)
                 val targetTitle = args.optString("targetTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
                 val subtasksArr = args.optJSONArray("subtasks") ?: JSONArray()
                 val subtasks = mutableListOf<String>()
@@ -1083,11 +1716,106 @@ object TomatoAiService {
             }
 
             "start_pomodoro" -> {
+                val taskId = resolveStrictTaskId(args)
                 val durationMinutes = if (args.has("durationMinutes") && !args.isNull("durationMinutes")) {
                     args.optInt("durationMinutes", 25).coerceIn(1, 120)
                 } else null
                 val taskTitle = args.optString("taskTitle", "").trim().takeIf { it.isNotEmpty() && it != "null" }
-                executor.executeStartPomodoro(durationMinutes, taskTitle)
+                executor.executeStartPomodoro(durationMinutes, taskTitle, taskId)
+            }
+
+            "save_user_rule" -> {
+                val rule = args.optString("rule", "").trim()
+                if (rule.isEmpty()) return validationError("Rule text cannot be empty.")
+                executor.executeSaveUserRule(rule)
+            }
+
+            "search_tasks" -> {
+                val projQuery = args.optString("project", "").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val dateRange = args.optString("date_range", "ALL").trim().uppercase(Locale.ENGLISH)
+                val statusFilter = args.optString("status", "ACTIVE").trim().uppercase(Locale.ENGLISH)
+                val todayEpoch = DateUtils.epochDayFromMillis(System.currentTimeMillis())
+                val projIds = if (projQuery != null) {
+                    snapshotState.projects.filter { it.name.contains(projQuery, ignoreCase = true) }.map { it.id }.toSet()
+                } else null
+                val projectsById = snapshotState.projects.associateBy { it.id }
+                val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply { timeZone = TimeZone.getTimeZone("UTC") }
+
+                val matched = snapshotState.tasks.filter { t ->
+                    val statusOk = when (statusFilter) {
+                        "ACTIVE" -> !t.isCompleted
+                        "COMPLETED" -> t.isCompleted
+                        else -> true
+                    }
+                    val projOk = projIds == null || (t.projectId != null && t.projectId in projIds)
+                    val dateOk = when (dateRange) {
+                        "TODAY" -> t.dueDateEpochDay == todayEpoch
+                        "TOMORROW" -> t.dueDateEpochDay == todayEpoch + 1
+                        "OVERDUE" -> !t.isCompleted && t.dueDateEpochDay != null && t.dueDateEpochDay < todayEpoch
+                        "UPCOMING" -> t.dueDateEpochDay != null && t.dueDateEpochDay > todayEpoch
+                        else -> true
+                    }
+                    statusOk && projOk && dateOk
+                }.take(30)
+
+                val resultsArr = JSONArray()
+                matched.forEach { t ->
+                    resultsArr.put(
+                        JSONObject().apply {
+                            put("task_id", t.id)
+                            put("title", t.title)
+                            put("completed", t.isCompleted)
+                            put("estimatedPomodoros", t.estimatedPomodoros)
+                            put("completedPomodoros", t.completedPomodoros)
+                            put("priority", t.priority.name)
+                            put("project", t.projectId?.let { projectsById[it]?.name } ?: "Inbox")
+                            put("dueDateIso", t.dueDateEpochDay?.let { dateFmt.format(Date(DateUtils.millisFromEpochDay(it))) } ?: JSONObject.NULL)
+                            put("reminderTime", t.reminderTime ?: JSONObject.NULL)
+                            put("repeat", JSONArray(t.repeatDays))
+                        }
+                    )
+                }
+                TomatoToolExecutionResult(
+                    functionName = "search_tasks",
+                    resultJson = JSONObject().put("status", "success").put("count", matched.size).put("tasks", resultsArr),
+                    humanSummary = "🔍 تم العثور على ${matched.size} مهام"
+                )
+            }
+
+            "toggle_strict_mode" -> {
+                val enabled = args.optBoolean("enabled", true)
+                executor.executeToggleStrictMode(enabled)
+            }
+
+            "carry_over_unfinished" -> {
+                executor.executeCarryOverUnfinished()
+            }
+
+            "get_weekly_audit_data" -> {
+                val todayEpoch = DateUtils.epochDayFromMillis(System.currentTimeMillis())
+                val weekStart = todayEpoch - 6
+                val weekRecords = snapshotState.focusRecords.filter {
+                    DateUtils.epochDayFromMillis(it.startedAtEpochMillis) >= weekStart
+                }
+                val totalMins = weekRecords.sumOf { it.durationMinutes }
+                val totalSessions = weekRecords.size
+                val postponedTasks = snapshotState.tasks.filter {
+                    !it.isCompleted && it.dueDateEpochDay != null && it.dueDateEpochDay < todayEpoch
+                }.map { it.title }.take(5)
+                val energy = executor.getEnergyPatternSummary()
+
+                TomatoToolExecutionResult(
+                    functionName = "get_weekly_audit_data",
+                    resultJson = JSONObject().apply {
+                        put("status", "success")
+                        put("weeklyFocusMinutes", totalMins)
+                        put("weeklyPomodoroSessions", totalSessions)
+                        put("bestFocusHours", energy.optString("bestFocusHours", "N/A"))
+                        put("abortedSessions", energy.optInt("abortedSessions", 0))
+                        put("mostPostponedTasks", JSONArray(postponedTasks))
+                    },
+                    humanSummary = "📊 تم جلب بيانات التقرير الأسبوعي"
+                )
             }
 
             "reschedule_missed_tasks" -> {
@@ -1113,7 +1841,10 @@ object TomatoAiService {
             val iso = args.optString("dueDateIso", "").trim()
             if (iso.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
                 try {
-                    val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).parse(iso)
+                    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    val parsed = fmt.parse(iso)
                     if (parsed != null) {
                         return DateUtils.epochDayFromMillis(parsed.time)
                     }
@@ -1123,7 +1854,7 @@ object TomatoAiService {
         }
         if (args.has("dueDateOffsetDays") && !args.isNull("dueDateOffsetDays")) {
             val offset = args.optInt("dueDateOffsetDays", 0)
-            return DateUtils.todayEpochDay() + offset
+            return DateUtils.epochDayFromMillis(System.currentTimeMillis()) + offset
         }
         return null
     }
@@ -1146,15 +1877,60 @@ object TomatoAiService {
         }
     }
 
-    private fun executePostRequest(apiKey: String, modelId: String, payload: JSONObject): JSONObject {
-        val endpoint = buildEndpointUrl(modelId, apiKey)
+    private class RetryableGeminiHttpException(
+        val statusCode: Int,
+        override val message: String
+    ) : Exception(message)
+
+    private suspend fun executeStreamRequestWithRetry(
+        apiKey: String,
+        primaryModelId: String,
+        payload: JSONObject,
+        onTextDelta: (String) -> Unit
+    ): JSONObject {
+        val fallbackModelId = TomatoGeminiModel.FLASH_LITE_2_5.modelId
+        var currentModel = primaryModelId
+        var lastError: Exception? = null
+
+        // Retry up to 2 times with exponential backoff (1.5s, 3.0s) on 503/429, then fallback to flash-lite
+        val modelsToTry = if (primaryModelId != fallbackModelId) {
+            listOf(primaryModelId, primaryModelId, primaryModelId, fallbackModelId)
+        } else {
+            listOf(primaryModelId, primaryModelId, primaryModelId)
+        }
+
+        for ((attempt, model) in modelsToTry.withIndex()) {
+            currentModel = model
+            try {
+                return executeStreamRequest(apiKey, currentModel, payload, onTextDelta)
+            } catch (e: RetryableGeminiHttpException) {
+                lastError = e
+                if ((e.statusCode == 503 || e.statusCode == 429) && attempt < modelsToTry.lastIndex) {
+                    val backoffMs = if (attempt == 0) 1500L else 3000L
+                    kotlinx.coroutines.delay(backoffMs)
+                    continue
+                }
+                throw e
+            }
+        }
+        throw (lastError ?: Exception("تعذر الاتصال بخادم Gemini حالياً. يرجى المحاولة بعد قليل."))
+    }
+
+    private fun executeStreamRequest(
+        apiKey: String,
+        modelId: String,
+        payload: JSONObject,
+        onTextDelta: (String) -> Unit
+    ): JSONObject {
+        val endpoint = buildStreamEndpointUrl(modelId, apiKey)
         val url = URL(endpoint)
         val conn = (url.openConnection() as HttpsURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 25_000
-            readTimeout = 45_000
+            readTimeout = 60_000
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            setRequestProperty("Accept", "text/event-stream")
         }
 
         try {
@@ -1164,14 +1940,12 @@ object TomatoAiService {
             }
 
             val statusCode = conn.responseCode
-            val stream = if (statusCode in 200..299) conn.inputStream else conn.errorStream
-            val responseBody = if (stream != null) {
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
-            } else ""
-
             if (statusCode !in 200..299) {
+                val errBody = conn.errorStream?.let {
+                    BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() }
+                }.orEmpty()
                 val apiErrorMsg = try {
-                    JSONObject(responseBody).optJSONObject("error")?.optString("message").orEmpty()
+                    JSONObject(errBody).optJSONObject("error")?.optString("message").orEmpty()
                 } catch (_: Exception) {
                     ""
                 }
@@ -1183,16 +1957,66 @@ object TomatoAiService {
                         ) {
                             "مفتاح Gemini API غير صالح أو غير مفعل. يرجى التأكد من المفتاح من أيقونة المفتاح بالأعلى."
                         } else {
-                            "تعذر إتمام الطلب ($statusCode): ${apiErrorMsg.ifBlank { "تحقق من مفتاح API" }}"
+                            "تعذر إتمام الطلب، يرجى التحقق من المدخلات أو مفتاح API."
                         }
                     }
-                    429 -> "تم تجاوز حد الطلبات المسموح به مؤقتاً (429). يرجى الانتظار قليلاً ثم المحاولة."
-                    else -> "خطأ من خادم Gemini ($statusCode): ${apiErrorMsg.ifBlank { "يرجى المحاولة لاحقاً" }}"
+                    429 -> "الخادم مزدحم مؤقتاً (حد الطلبات). يرجى الانتظار بضع ثوانٍ ثم المحاولة."
+                    503 -> "خدمة Gemini تشهد ضغطاً مرتفعاً حالياً. يرجى المحاولة بعد قليل."
+                    else -> "حدث خلل مؤقت في الاتصال بخادم Gemini ($statusCode). يرجى المحاولة لاحقاً."
+                }
+                if (statusCode == 503 || statusCode == 429) {
+                    throw RetryableGeminiHttpException(statusCode, friendlyError)
                 }
                 throw Exception(friendlyError)
             }
 
-            return JSONObject(responseBody)
+            val mergedParts = JSONArray()
+            val textBuilder = StringBuilder()
+
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                while (true) {
+                    val line = reader.readLine() ?: break
+                    if (!line.startsWith("data:")) continue
+                    val jsonStr = line.removePrefix("data:").trim()
+                    if (jsonStr.isEmpty() || jsonStr == "[DONE]") continue
+                    val chunk = try {
+                        JSONObject(jsonStr)
+                    } catch (_: Exception) {
+                        continue
+                    }
+                    val candidates = chunk.optJSONArray("candidates") ?: continue
+                    if (candidates.length() == 0) continue
+                    val parts = candidates.getJSONObject(0)
+                        .optJSONObject("content")
+                        ?.optJSONArray("parts") ?: continue
+                    for (i in 0 until parts.length()) {
+                        val part = parts.getJSONObject(i)
+                        if (part.has("text") && !part.isNull("text")) {
+                            val delta = part.optString("text", "")
+                            if (delta.isNotEmpty()) {
+                                textBuilder.append(delta)
+                                onTextDelta(delta)
+                            }
+                        }
+                        if (part.has("functionCall") && !part.isNull("functionCall")) {
+                            mergedParts.put(part)
+                        }
+                    }
+                }
+            }
+
+            if (textBuilder.isNotEmpty()) {
+                mergedParts.put(JSONObject().put("text", textBuilder.toString()))
+            }
+
+            val contentObj = JSONObject()
+                .put("role", "model")
+                .put("parts", mergedParts)
+
+            return JSONObject().put(
+                "candidates",
+                JSONArray().put(JSONObject().put("content", contentObj))
+            )
         } finally {
             conn.disconnect()
         }
