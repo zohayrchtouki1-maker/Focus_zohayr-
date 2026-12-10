@@ -27,7 +27,8 @@ val FocusTodoTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 54.sp,
         lineHeight = 60.sp,
-        letterSpacing = (-1).sp
+        letterSpacing = (-1).sp,
+        fontFeatureSettings = "tnum"
     ),
     headlineLarge = TextStyle(
         fontFamily = CairoFontFamily,

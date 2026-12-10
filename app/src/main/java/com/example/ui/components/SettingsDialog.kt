@@ -1292,10 +1292,10 @@ fun SettingsDialog(
     exportSummaryDialogData?.let { summary ->
         AlertDialog(
             onDismissRequest = { exportSummaryDialogData = null },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             containerColor = DarkSurface,
             modifier = Modifier
-                .border(1.dp, ForestEmerald.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                .border(1.dp, ForestEmerald.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
                 .testTag("manual_export_summary_dialog"),
             title = {
                 Text(
@@ -1390,9 +1390,9 @@ fun SettingsDialog(
         }
         AlertDialog(
             onDismissRequest = { pendingImportState = null },
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             containerColor = DarkSurface,
-            modifier = Modifier.border(1.dp, CoralPrimary.copy(alpha = 0.65f), RoundedCornerShape(14.dp)),
+            modifier = Modifier.border(1.dp, CoralPrimary.copy(alpha = 0.65f), RoundedCornerShape(16.dp)),
             title = {
                 Text(
                     text = if (isArabic) {
@@ -1533,10 +1533,10 @@ fun SettingsDialog(
 
         AlertDialog(
             onDismissRequest = advanceWarningStep,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             containerColor = DarkSurface,
             modifier = Modifier
-                .border(1.5.dp, CoralPrimary, RoundedCornerShape(14.dp))
+                .border(1.5.dp, CoralPrimary, RoundedCornerShape(16.dp))
                 .testTag("manual_export_failure_warning_dialog"),
             title = {
                 Row(
@@ -1608,7 +1608,7 @@ fun SettingsDialog(
         AlertDialog(
             onDismissRequest = { showUserGuideDialog = false },
             containerColor = DarkSurface,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             title = {
                 Text(
                     text = if (isArabic) "دليل المستخدم" else "User Guide",
@@ -1650,7 +1650,7 @@ private fun GroupedSettingsCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = DarkSurface,
         border = BorderStroke(1.dp, DarkOutline),
         modifier = Modifier.fillMaxWidth()
@@ -1828,7 +1828,7 @@ fun BackgroundTimerPermissionsDialog(
                 // Card 5: Lock in recent apps
                 item {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = DarkSurface,
                         border = BorderStroke(
                             1.dp,
@@ -1836,7 +1836,7 @@ fun BackgroundTimerPermissionsDialog(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { onToggleLockedInRecents(!settings.lockedInRecentsConfirmed) }
                             .testTag("card_lock_in_recent_apps")
                     ) {
@@ -1914,12 +1914,12 @@ private fun BackgroundPermissionActionCard(
     testTag: String
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = DarkSurface,
         border = BorderStroke(1.dp, DarkOutline),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {

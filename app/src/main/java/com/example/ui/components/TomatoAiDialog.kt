@@ -153,9 +153,9 @@ import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 
-private val ProBg = Color(0xFF121212)
-private val ProCard = Color(0xFF1E1E1E)
-private val ProCardBorder = Color(0xFF2C2C30)
+private val ProBg = DarkBackground
+private val ProCard = DarkSurface
+private val ProCardBorder = DarkOutline
 
 @Composable
 fun SmilingTomatoMascotIcon(

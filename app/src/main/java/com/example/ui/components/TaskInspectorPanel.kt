@@ -335,7 +335,7 @@ fun TaskInspectorPanel(
             }
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = cardBgColor,
                 border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
@@ -390,7 +390,7 @@ fun TaskInspectorPanel(
             // Card 1 (#1C1C21, 12dp radius): Task title next to completion circle,
             // priority flag icon on left, dashed-border pill button "+ الوسوم" below title
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = cardBgColor,
                 border = BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
@@ -564,7 +564,7 @@ fun TaskInspectorPanel(
             // "بومودورو" (tomato icons + "= 60 د"), "تاريخ الاستحقاق" ("غدًا ⊗" pill badge),
             // "التذكير" ("لا يوجد"), "التكرار" ("لا يوجد")
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = cardBgColor,
                 border = BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
@@ -856,7 +856,7 @@ fun TaskInspectorPanel(
 
             // Card 3 (#1C1C21, 12dp radius): "+ إضافة مهمة فرعية..." row + existing subtasks
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = cardBgColor,
                 border = BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()
@@ -967,7 +967,7 @@ fun TaskInspectorPanel(
 
             // Card 4 (#1C1C21, 12dp radius): Multiline "إضافة ملاحظة..." card
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = cardBgColor,
                 border = BorderStroke(1.dp, cardBorderColor),
                 modifier = Modifier.fillMaxWidth()

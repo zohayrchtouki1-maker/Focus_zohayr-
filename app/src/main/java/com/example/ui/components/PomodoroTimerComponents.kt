@@ -73,6 +73,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkOutline
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.DarkTextPrimary
+import com.example.ui.theme.DarkTextSecondary
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -134,7 +149,7 @@ fun FloatingMiniTimerBar(
         timer.isRunning && timer.phase == TimerPhase.FOCUS -> CoralPrimary
         timer.isRunning && timer.phase == TimerPhase.SHORT_BREAK -> ShortBreakColor
         timer.isRunning && timer.phase == TimerPhase.LONG_BREAK -> LongBreakColor
-        else -> Color(0xFF4B5568)
+        else -> DarkOutline
     }
 
     val timerBadgeCount = uiState.unreadBadges.pomodoroUnread + uiState.unreadBadges.blockerUnread
@@ -248,7 +263,7 @@ fun FloatingMiniTimerBar(
                         .size(20.dp)
                         .clip(CircleShape)
                         .background(CoralPrimary)
-                        .border(1.dp, Color(0xFF121215), CircleShape)
+                        .border(1.dp, DarkBackground, CircleShape)
                         .clickable(enabled = !pauseBlocked) {
                             onPause()
                         }
@@ -379,8 +394,8 @@ fun FullScreenTimerOverlay(
                 // Task Switcher Pill
                 Surface(
                     shape = RoundedCornerShape(24.dp),
-                    color = Color(0xFF1C1C21),
-                    border = BorderStroke(1.dp, Color(0xFF26262C)),
+                    color = DarkSurface,
+                    border = BorderStroke(1.dp, DarkOutline),
                     modifier = Modifier
                         .clip(RoundedCornerShape(24.dp))
                         .clickable { showTaskPicker = true }
@@ -435,7 +450,7 @@ fun FullScreenTimerOverlay(
                 Box {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = if (blockerReady) ForestEmerald.copy(alpha = 0.2f) else Color(0xFF1C1C21),
+                        color = if (blockerReady) ForestEmerald.copy(alpha = 0.2f) else DarkSurface,
                         border = BorderStroke(
                             1.dp,
                             if (blockerReady) ForestEmerald.copy(alpha = 0.7f) else CoralPrimary.copy(alpha = 0.65f)
@@ -468,7 +483,7 @@ fun FullScreenTimerOverlay(
                         count = uiState.unreadBadges.blockerUnread,
                         minSize = 18.dp,
                         fontSize = 10.sp,
-                        borderColor = Color(0xFF0E0E12),
+                        borderColor = DarkBackground,
                         testTag = "badge_strict_blocker",
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -519,7 +534,7 @@ fun FullScreenTimerOverlay(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFF25252B)
+                    color = DarkSurfaceVariant
                 ) {
                     Text(
                         text = timer.phase.label(s),
@@ -599,10 +614,10 @@ fun FullScreenTimerOverlay(
                 )
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFF1C1C21),
+                    color = DarkSurface,
                     border = BorderStroke(
                         1.dp,
-                        if (isPausedOrCancelling) CoralPrimary.copy(alpha = 0.65f) else Color(0xFF2A2A32)
+                        if (isPausedOrCancelling) CoralPrimary.copy(alpha = 0.65f) else DarkOutline
                     ),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -640,10 +655,35 @@ fun FullScreenTimerOverlay(
                     val strokeWidth = 10.dp.toPx()
                     val diameter = size.minDimension - strokeWidth
                     val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+                    val centerPt = Offset(size.width / 2f, size.height / 2f)
+                    val outerTickRadius = (diameter / 2f) - 14.dp.toPx()
+
+                    // 60 evenly spaced radial clock-face tick marks
+                    for (tick in 0 until 60) {
+                        val isMajor = tick % 5 == 0
+                        val angleRad = ((tick * 6f) - 90f) * (PI / 180.0)
+                        val tickLen = if (isMajor) 8.dp.toPx() else 4.dp.toPx()
+                        val innerR = outerTickRadius - tickLen
+                        val startPt = Offset(
+                            centerPt.x + (innerR * cos(angleRad)).toFloat(),
+                            centerPt.y + (innerR * sin(angleRad)).toFloat()
+                        )
+                        val endPt = Offset(
+                            centerPt.x + (outerTickRadius * cos(angleRad)).toFloat(),
+                            centerPt.y + (outerTickRadius * sin(angleRad)).toFloat()
+                        )
+                        drawLine(
+                            color = if (isMajor) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.09f),
+                            start = startPt,
+                            end = endPt,
+                            strokeWidth = if (isMajor) 1.8.dp.toPx() else 1.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
 
                     // Track
                     drawArc(
-                        color = Color.White.copy(alpha = 0.12f),
+                        color = Color.White.copy(alpha = 0.08f),
                         startAngle = -90f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -652,7 +692,7 @@ fun FullScreenTimerOverlay(
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                     )
 
-                    // Progress Arc
+                    // Matte Tomato Red Active Arc
                     drawArc(
                         color = ringAccent,
                         startAngle = -90f,
@@ -665,70 +705,92 @@ fun FullScreenTimerOverlay(
                 }
 
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        painter = painterResource(id = R.drawable.app_logo),
+                        contentDescription = "Tomato Clock",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = formatSecondsMmSs(displaySecs),
                         fontFamily = JetBrainsMonoFontFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 56.sp,
-                        color = Color.White
+                        fontSize = 52.sp,
+                        color = DarkTextPrimary,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 52.sp,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
-                    Text(
-                        text = if (isStopwatch) s.stopwatchMode else s.countdownMode,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF7E7E8A)
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    // Subtle focus wave indicator
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(0.45f, 0.85f, 1.0f, 0.7f, 0.45f).forEach { barAlpha ->
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(if (timer.isRunning) (10 * barAlpha).dp else 4.dp)
+                                    .clip(CircleShape)
+                                    .background(ringAccent.copy(alpha = if (timer.isRunning) barAlpha else 0.35f))
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isStopwatch) s.stopwatchMode else s.countdownMode,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DarkTextSecondary
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
             if (!isStopwatch) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = Color(0xFF1C1C21),
-                        border = BorderStroke(1.dp, Color(0xFF2E2E36)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAdjustTimeSeconds(-5 * 60)
-                            }
-                    ) {
-                        Text(
-                            text = if (settings.language == AppLanguage.AR) "-5 د" else "-5m",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(99.dp),
-                        color = Color(0xFF1C1C21),
-                        border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(99.dp))
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onAdjustTimeSeconds(5 * 60)
-                            }
-                    ) {
-                        Text(
-                            text = if (settings.language == AppLanguage.AR) "+5 د" else "+5m",
-                            color = CoralPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                        )
+                    val isAr = settings.language == AppLanguage.AR
+                    listOf(
+                        (if (isAr) "-5 د" else "-5m") to { onAdjustTimeSeconds(-5 * 60) },
+                        (if (isAr) "+5 د" else "+5m") to { onAdjustTimeSeconds(5 * 60) },
+                        (if (isAr) "25 د" else "25m") to { onAdjustTimeSeconds(25 * 60 - timer.remainingSeconds) },
+                        (if (isAr) "50 د" else "50m") to { onAdjustTimeSeconds(50 * 60 - timer.remainingSeconds) },
+                        (if (isAr) "15 د" else "15m") to { onAdjustTimeSeconds(15 * 60 - timer.remainingSeconds) }
+                    ).forEachIndexed { idx, (label, action) ->
+                        val isPlus = idx == 1
+                        Surface(
+                            shape = CircleShape,
+                            color = DarkSurface,
+                            border = BorderStroke(1.dp, if (isPlus) CoralPrimary.copy(alpha = 0.55f) else DarkOutline),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    action()
+                                }
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isPlus) CoralPrimary else DarkTextPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             } else {
-                Spacer(modifier = Modifier.height(26.dp))
+                Spacer(modifier = Modifier.height(22.dp))
             }
 
             // Action Controls
@@ -754,7 +816,7 @@ fun FullScreenTimerOverlay(
                     if (!(timer.strictMode && timer.phase == TimerPhase.FOCUS)) {
                         Button(
                             onClick = onPause,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25252B), contentColor = Color(0xFFF2F2F5)),
+                            colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = Color(0xFFF2F2F5)),
                             shape = CircleShape,
                             modifier = Modifier
                                 .height(52.dp)
@@ -774,9 +836,9 @@ fun FullScreenTimerOverlay(
                                 onStop()
                             }
                         },
-                        border = BorderStroke(1.dp, Color(0xFF26262C)),
+                        border = BorderStroke(1.dp, DarkOutline),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color(0xFF1C1C21),
+                            containerColor = DarkSurface,
                             contentColor = Color(0xFFF2F2F5)
                         ),
                         shape = CircleShape,
@@ -805,9 +867,9 @@ fun FullScreenTimerOverlay(
 
                     OutlinedButton(
                         onClick = onStop,
-                        border = BorderStroke(1.dp, Color(0xFF26262C)),
+                        border = BorderStroke(1.dp, DarkOutline),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color(0xFF1C1C21),
+                            containerColor = DarkSurface,
                             contentColor = Color(0xFFF2F2F5)
                         ),
                         shape = CircleShape,
@@ -822,9 +884,9 @@ fun FullScreenTimerOverlay(
                 if (timer.phase != TimerPhase.FOCUS) {
                     OutlinedButton(
                         onClick = onSkipBreak,
-                        border = BorderStroke(1.dp, Color(0xFF26262C)),
+                        border = BorderStroke(1.dp, DarkOutline),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = Color(0xFF1C1C21),
+                            containerColor = DarkSurface,
                             contentColor = Color(0xFFF2F2F5)
                         ),
                         shape = CircleShape,
@@ -842,8 +904,8 @@ fun FullScreenTimerOverlay(
             // Bottom Toolbar: Timer Mode, Strict Mode, White Noise Mixer
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF1C1C21),
-                border = BorderStroke(1.dp, Color(0xFF26262C)),
+                color = DarkSurface,
+                border = BorderStroke(1.dp, DarkOutline),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(

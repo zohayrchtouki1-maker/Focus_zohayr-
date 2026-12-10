@@ -236,26 +236,46 @@ fun ReportsDialog(
                 }
             }
 
-            // Full-width tabs (مهمة | بومودورو) with sharp 2dp #E05246 underline
-            Row(
+            // Sleek Matte Segmented Control (مهمة | بومودورو)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = DarkSurface,
+                border = BorderStroke(1.dp, DarkOutline),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(DarkBackground)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
             ) {
-                StatsTabItem(
-                    label = if (isArabic) "مهمة" else "Task",
-                    selected = selectedTab == StatsTab.TASKS,
-                    onClick = { selectedTab = StatsTab.TASKS },
-                    modifier = Modifier.weight(1f)
-                )
-                StatsTabItem(
-                    label = if (isArabic) "بومودورو" else "Pomodoro",
-                    selected = selectedTab == StatsTab.POMODORO,
-                    onClick = { selectedTab = StatsTab.POMODORO },
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        StatsTab.POMODORO to (if (isArabic) "بومودورو" else "Pomodoro"),
+                        StatsTab.TASKS to (if (isArabic) "مهمة" else "Task")
+                    ).forEach { (tab, label) ->
+                        val active = selectedTab == tab
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) CoralPrimary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { selectedTab = tab }
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) Color.White else DarkTextSecondary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
             }
-            HorizontalDivider(color = DarkOutline, thickness = 1.dp)
 
             LazyColumn(
                 contentPadding = PaddingValues(14.dp),
@@ -265,7 +285,7 @@ fun ReportsDialog(
                 // Top 3-column summary card (#E05246 numbers)
                 item {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = DarkSurface,
                         border = BorderStroke(1.dp, DarkOutline),
                         modifier = Modifier.fillMaxWidth()
@@ -342,7 +362,7 @@ fun ReportsDialog(
                     val avgBarVal = if (activeBars.isNotEmpty()) totalBarSum / activeBars.size else 0
 
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = DarkSurface,
                         border = BorderStroke(1.dp, DarkOutline),
                         modifier = Modifier.fillMaxWidth()
@@ -446,7 +466,7 @@ fun ReportsDialog(
                 // Project Time Distribution Card
                 item {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = DarkSurface,
                         border = BorderStroke(1.dp, DarkOutline),
                         modifier = Modifier.fillMaxWidth()
@@ -687,7 +707,7 @@ private fun PomodoroRecordsHourlyGridCard(
 ) {
     val days = remember(todayEpochDay) { (6 downTo 0).map { todayEpochDay - it } }
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = DarkSurface,
         border = BorderStroke(1.dp, DarkOutline),
         modifier = Modifier.fillMaxWidth()
@@ -815,7 +835,7 @@ private fun DailyFocusGoalCalendarCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = DarkSurface,
         border = BorderStroke(1.dp, DarkOutline),
         modifier = Modifier.fillMaxWidth()

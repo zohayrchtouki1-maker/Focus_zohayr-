@@ -359,7 +359,7 @@ fun SidebarPanel(
             }
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = DarkSurface,
                 border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
                 modifier = Modifier

@@ -115,7 +115,7 @@ fun ForestDialog(
 
                 // Sunlight Points Pill
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = SunlightGold.copy(alpha = 0.16f)
                 ) {
                     Row(
@@ -146,7 +146,7 @@ fun ForestDialog(
                 // Hero Forest Banner + Active Growing Plant
                 item {
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
@@ -256,7 +256,7 @@ fun ForestDialog(
                                     val speciesColor = Color(species.colorHex)
 
                                     Surface(
-                                        shape = RoundedCornerShape(20.dp),
+                                        shape = RoundedCornerShape(16.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         border = BorderStroke(
                                             if (isActive) 2.dp else 1.dp,
@@ -347,7 +347,7 @@ fun ForestDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         forest.plantedHistory.forEach { planted ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()

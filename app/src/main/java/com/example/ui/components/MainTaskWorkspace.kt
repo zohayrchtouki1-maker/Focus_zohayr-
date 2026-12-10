@@ -411,7 +411,7 @@ fun MainTaskWorkspace(
             // with numbers in #E05246 20sp Bold
             item {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = cardBgColor,
                     border = BorderStroke(1.dp, cardBorderColor),
                     modifier = Modifier.fillMaxWidth()
@@ -455,7 +455,7 @@ fun MainTaskWorkspace(
             if (uiState.destination != NavDestination.SmartList(SmartListType.COMPLETED)) {
                 item {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = cardBgColor,
                         border = BorderStroke(1.dp, cardBorderColor),
                         modifier = Modifier.fillMaxWidth()
@@ -751,7 +751,7 @@ fun MainTaskWorkspace(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .background(bgColor)
                                 .padding(horizontal = 18.dp),
                             contentAlignment = align
@@ -1211,6 +1211,7 @@ private fun SummaryMetricColumn(
             fontFamily = JetBrainsMonoFontFamily,
             fontWeight = FontWeight.Bold,
             color = CoralPrimary,
+            style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
             maxLines = 1,
             textAlign = TextAlign.Center
         )
@@ -1297,12 +1298,12 @@ fun TaskRowCard(
     // white title #F2F2F5, subtitle row with tiny tomato Pomodoro icons + orange due-date badge (#F39C12),
     // and far-left circular Coral Red play button (28dp, #E05246 with translucent outer ring and white ▶).
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (task.isCompleted) cardBg.copy(alpha = 0.68f) else cardBg,
         border = BorderStroke(1.dp, cardBorder),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .combinedClickable(
                 onClick = onClickInspect,
                 onDoubleClick = onDoubleClickPlay,

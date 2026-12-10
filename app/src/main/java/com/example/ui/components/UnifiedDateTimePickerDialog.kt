@@ -180,12 +180,12 @@ fun UnifiedDateTimePickerDialog(
                 // Graceful Exact Alarm Permission Prompt if not yet granted
                 if (!exactAlarmGranted) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = primaryRoyalBlue.copy(alpha = 0.12f),
                         border = BorderStroke(1.dp, primaryRoyalBlue.copy(alpha = 0.35f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .clickable { SystemPermissionsHelper.openExactAlarmSettings(context) }
                             .testTag("exact_alarm_permission_prompt")
                     ) {
@@ -310,9 +310,9 @@ fun UnifiedDateTimePickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(16.dp))
                                     .background(primaryRoyalBlue.copy(alpha = 0.15f))
-                                    .border(1.dp, primaryRoyalBlue.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, primaryRoyalBlue.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                             )
 
                             Row(

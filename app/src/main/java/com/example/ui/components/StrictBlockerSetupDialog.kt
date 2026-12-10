@@ -244,7 +244,7 @@ fun StrictBlockerSetupDialog(
                 if (isFullyReadyAndArmed) {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = ForestEmerald.copy(alpha = 0.16f),
                             border = BorderStroke(1.dp, ForestEmerald.copy(alpha = 0.7f)),
                             modifier = Modifier
@@ -276,7 +276,7 @@ fun StrictBlockerSetupDialog(
                 // Master Strict Blocker Toggle Card
                 item {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = DarkSurface,
                         border = BorderStroke(
                             1.dp,
@@ -439,7 +439,7 @@ fun StrictBlockerSetupDialog(
                 // Whitelisted Apps Header & Search Bar
                 item {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = DarkSurface,
                         border = BorderStroke(1.dp, DarkOutline),
                         modifier = Modifier.fillMaxWidth()
@@ -615,7 +615,7 @@ private fun PermissionGateCard(
 ) {
     val accentColor = if (isGranted) ForestEmerald else CoralPrimary
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = DarkSurface,
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
         modifier = Modifier.fillMaxWidth()
@@ -723,7 +723,7 @@ private fun WhitelistedAppRow(
     onToggle: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (isAllowed) CoralPrimary.copy(alpha = 0.12f) else DarkSurface,
         border = BorderStroke(
             1.dp,
@@ -731,7 +731,7 @@ private fun WhitelistedAppRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(16.dp))
             .clickable { onToggle() }
     ) {
         Row(
