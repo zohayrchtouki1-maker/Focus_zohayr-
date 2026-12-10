@@ -7,41 +7,66 @@ import android.net.Uri
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import kotlinx.coroutines.delay
 
 /**
- * Fullscreen dark-themed video intro splash screen using TextureView + MediaPlayer
- * with center-crop scaling (no black bars, no stretching, no white flash) and clean
- * resource disposal upon completion.
+ * Lightweight, GPU-accelerated fullscreen dark-themed video intro splash screen.
+ * - Strictly 1.2s-1.5s max duration with smooth opacity fade.
+ * - Center-crop scaling via TextureView Matrix (zero black bars, zero stretching).
+ * - Immediate MediaPlayer & Surface release on dispose.
  */
 @Composable
 fun IntroVideoSplashScreen(
     onFinished: () -> Unit
 ) {
-    val context = LocalContext.current
     var hasCompleted by remember { mutableStateOf(false) }
+    var isVideoReady by remember { mutableStateOf(false) }
+    var isFadingOut by remember { mutableStateOf(false) }
 
-    fun finishOnce() {
+    fun triggerFinish() {
         if (!hasCompleted) {
             hasCompleted = true
+            isFadingOut = true
             onFinished()
         }
     }
 
-    // Block back button during the intro splash
+    // Hard cap at 1.4s max (1200ms play + 200ms fade) so intro is always snappy
+    LaunchedEffect(Unit) {
+        delay(1250L)
+        isFadingOut = true
+        delay(200L)
+        triggerFinish()
+    }
+
+    val containerAlpha by animateFloatAsState(
+        targetValue = if (isFadingOut) 0f else 1f,
+        animationSpec = tween(durationMillis = 200),
+        label = "introContainerAlpha"
+    )
+    val videoAlpha by animateFloatAsState(
+        targetValue = if (isVideoReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "introVideoAlpha"
+    )
+
     BackHandler(enabled = true) { }
 
     var mediaPlayerRef by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -52,6 +77,7 @@ fun IntroVideoSplashScreen(
             try {
                 mediaPlayerRef?.setOnCompletionListener(null)
                 mediaPlayerRef?.setOnPreparedListener(null)
+                mediaPlayerRef?.setOnInfoListener(null)
                 mediaPlayerRef?.setOnErrorListener(null)
                 if (mediaPlayerRef?.isPlaying == true) {
                     mediaPlayerRef?.stop()
@@ -72,9 +98,12 @@ fun IntroVideoSplashScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color(0xFF121212))
+            .graphicsLayer { alpha = containerAlpha }
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = videoAlpha },
             factory = { ctx ->
                 TextureView(ctx).apply {
                     isOpaque = false
@@ -96,30 +125,38 @@ fun IntroVideoSplashScreen(
                                         val vw = player.videoWidth.toFloat()
                                         val vh = player.videoHeight.toFloat()
                                         if (vw > 0f && vh > 0f && viewWidth > 0 && viewHeight > 0) {
-                                            val scaleX = viewWidth / vw
-                                            val scaleY = viewHeight / vh
-                                            val maxScale = maxOf(scaleX, scaleY)
-                                            val scaledW = vw * maxScale
-                                            val scaledH = vh * maxScale
+                                            val maxScale = maxOf(viewWidth / vw, viewHeight / vh)
                                             val matrix = Matrix().apply {
-                                                setScale(scaledW / viewWidth, scaledH / viewHeight, viewWidth / 2f, viewHeight / 2f)
+                                                setScale(
+                                                    (vw * maxScale) / viewWidth,
+                                                    (vh * maxScale) / viewHeight,
+                                                    viewWidth / 2f,
+                                                    viewHeight / 2f
+                                                )
                                             }
                                             setTransform(matrix)
                                         }
                                         player.start()
+                                        isVideoReady = true
+                                    }
+                                    setOnInfoListener { _, what, _ ->
+                                        if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                                            isVideoReady = true
+                                        }
+                                        false
                                     }
                                     setOnCompletionListener {
-                                        finishOnce()
+                                        triggerFinish()
                                     }
                                     setOnErrorListener { _, _, _ ->
-                                        finishOnce()
+                                        triggerFinish()
                                         true
                                     }
                                     prepareAsync()
                                 }
                                 mediaPlayerRef = mp
                             } catch (_: Exception) {
-                                finishOnce()
+                                triggerFinish()
                             }
                         }
 
@@ -135,7 +172,12 @@ fun IntroVideoSplashScreen(
                                 if (vw > 0f && vh > 0f && viewWidth > 0 && viewHeight > 0) {
                                     val maxScale = maxOf(viewWidth / vw, viewHeight / vh)
                                     val matrix = Matrix().apply {
-                                        setScale((vw * maxScale) / viewWidth, (vh * maxScale) / viewHeight, viewWidth / 2f, viewHeight / 2f)
+                                        setScale(
+                                            (vw * maxScale) / viewWidth,
+                                            (vh * maxScale) / viewHeight,
+                                            viewWidth / 2f,
+                                            viewHeight / 2f
+                                        )
                                     }
                                     setTransform(matrix)
                                 }
