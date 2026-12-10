@@ -70,11 +70,6 @@ import com.example.ui.components.CalendarDialog
 import com.example.ui.components.FloatingMiniTimerBar
 import com.example.ui.components.ForestDialog
 import com.example.ui.components.FreshInstallAutoRestoreDialog
-import androidx.compose.animation.core.tween
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import com.example.ui.components.IntroVideoSplashScreen
 import com.example.ui.components.FullScreenTimerOverlay
 import com.example.ui.components.MainTaskWorkspace
 import com.example.ui.components.ReportsDialog
@@ -92,82 +87,54 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val isDirectLaunchAction =
-            intent?.getBooleanExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED, false) == true ||
-                intent?.getBooleanExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER, false) == true ||
-                intent?.getStringExtra(FocusNotificationManager.EXTRA_OPEN_SECTION) != null ||
-                intent?.action == "com.example.focustodo.SHORTCUT_ADD_TASK" ||
-                intent?.action == "com.example.focustodo.SHORTCUT_START_FOCUS"
-
         setContent {
-            var showIntroSplash by rememberSaveable { mutableStateOf(!isDirectLaunchAction) }
+            val viewModel: FocusTodoViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF121212))
-            ) {
-                if (showIntroSplash) {
-                    // Render ONLY the lightweight Intro on initial startup; defer ViewModel & Dashboard until finished
-                    IntroVideoSplashScreen(
-                        onFinished = { showIntroSplash = false }
-                    )
-                } else {
-                    MainAppSession(activity = this@MainActivity)
+            LaunchedEffect(Unit) {
+                if (intent?.getBooleanExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED, false) == true) {
+                    viewModel.notifyStrictBlockTriggered()
+                    intent?.removeExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED)
+                }
+                if (intent?.getBooleanExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER, false) == true) {
+                    viewModel.setShowFullScreenTimer(true)
+                    intent?.removeExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER)
+                }
+                intent?.getStringExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)?.let { section ->
+                    viewModel.handleNotificationSectionIntent(section)
+                    intent?.removeExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)
+                }
+                viewModel.handleLauncherShortcutAction(intent?.action)
+            }
+
+            DisposableEffect(Unit) {
+                val listener = androidx.core.util.Consumer<android.content.Intent> { newIntent ->
+                    if (newIntent.getBooleanExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED, false)) {
+                        viewModel.notifyStrictBlockTriggered()
+                        newIntent.removeExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED)
+                    }
+                    if (newIntent.getBooleanExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER, false)) {
+                        viewModel.setShowFullScreenTimer(true)
+                        newIntent.removeExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER)
+                    }
+                    newIntent.getStringExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)?.let { section ->
+                        viewModel.handleNotificationSectionIntent(section)
+                        newIntent.removeExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)
+                    }
+                    viewModel.handleLauncherShortcutAction(newIntent.action)
+                }
+                addOnNewIntentListener(listener)
+                onDispose {
+                    removeOnNewIntentListener(listener)
                 }
             }
+
+            FocusTodoAppRoot(
+                uiState = uiState,
+                viewModel = viewModel
+            )
         }
     }
-}
-
-@Composable
-private fun MainAppSession(activity: ComponentActivity) {
-    val viewModel: FocusTodoViewModel = viewModel()
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        val intent = activity.intent
-        if (intent?.getBooleanExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED, false) == true) {
-            viewModel.notifyStrictBlockTriggered()
-            intent.removeExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED)
-        }
-        if (intent?.getBooleanExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER, false) == true) {
-            viewModel.setShowFullScreenTimer(true)
-            intent.removeExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER)
-        }
-        intent?.getStringExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)?.let { section ->
-            viewModel.handleNotificationSectionIntent(section)
-            intent.removeExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)
-        }
-        viewModel.handleLauncherShortcutAction(intent?.action)
-    }
-
-    DisposableEffect(Unit) {
-        val listener = androidx.core.util.Consumer<android.content.Intent> { newIntent ->
-            if (newIntent.getBooleanExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED, false)) {
-                viewModel.notifyStrictBlockTriggered()
-                newIntent.removeExtra(StrictAppBlockerManager.EXTRA_STRICT_BLOCK_TRIGGERED)
-            }
-            if (newIntent.getBooleanExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER, false)) {
-                viewModel.setShowFullScreenTimer(true)
-                newIntent.removeExtra(FocusNotificationManager.EXTRA_OPEN_FULLSCREEN_TIMER)
-            }
-            newIntent.getStringExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)?.let { section ->
-                viewModel.handleNotificationSectionIntent(section)
-                newIntent.removeExtra(FocusNotificationManager.EXTRA_OPEN_SECTION)
-            }
-            viewModel.handleLauncherShortcutAction(newIntent.action)
-        }
-        activity.addOnNewIntentListener(listener)
-        onDispose {
-            activity.removeOnNewIntentListener(listener)
-        }
-    }
-
-    FocusTodoAppRoot(
-        uiState = uiState,
-        viewModel = viewModel
-    )
 }
 
 @Composable
