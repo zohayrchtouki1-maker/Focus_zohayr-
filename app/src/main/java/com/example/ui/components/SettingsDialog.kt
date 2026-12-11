@@ -637,7 +637,11 @@ fun SettingsDialog(
                                     Text(
                                         text = cloudSync.statusMessage,
                                         fontSize = 12.sp,
-                                        color = if (cloudSync.status == CloudSyncStatus.ERROR) PriorityHighColor else ForestEmerald
+                                        color = if (cloudSync.status == CloudSyncStatus.ERROR || cloudSync.isErrorMessage) {
+                                            PriorityHighColor
+                                        } else {
+                                            ForestEmerald
+                                        }
                                     )
                                 }
                             }

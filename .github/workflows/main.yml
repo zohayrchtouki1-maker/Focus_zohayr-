@@ -57,6 +57,53 @@ jobs:
               fg.save(f"{out_dir}/ic_launcher_foreground.png", "PNG")
           PY
 
+      - name: Restore and verify app/google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "Injected app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]')"
+            case "$TRIMMED" in
+              \{*)
+                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+                echo "Injected raw JSON into app/google-services.json from GOOGLE_SERVICES_JSON secret."
+                ;;
+              *)
+                printf '%s' "$GOOGLE_SERVICES_JSON" | base64 -d > app/google-services.json
+                echo "Decoded base64 into app/google-services.json from GOOGLE_SERVICES_JSON secret."
+                ;;
+            esac
+          elif [ -f "app/google-services.json" ]; then
+            echo "Using repository app/google-services.json."
+          else
+            echo "::error::app/google-services.json is missing! Add GOOGLE_SERVICES_JSON or GOOGLE_SERVICES_JSON_BASE64 in GitHub Secrets, or commit app/google-services.json."
+            exit 1
+          fi
+
+          python3 - << 'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          clients = data.get("client", [])
+          pkgs = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for c in clients
+          ]
+          expected = "com.aistudio.focustodo.arpmzq"
+          if expected not in pkgs:
+              print(
+                  f"::error::app/google-services.json does not match applicationId '{expected}' (found: {pkgs})",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          project_id = data.get("project_info", {}).get("project_id", "unknown")
+          print(f"Verified app/google-services.json for Firebase project '{project_id}' ({expected}).")
+          PY
+
       - name: Assemble Debug APK
         env:
           BUILD_NUMBER: ${{ github.run_number }}

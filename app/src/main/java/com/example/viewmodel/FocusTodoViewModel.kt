@@ -3112,7 +3112,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             it.copy(
                 cloudSync = it.cloudSync.copy(
                     isAuthInProgress = true,
-                    statusMessage = null
+                    statusMessage = null,
+                    isErrorMessage = false
                 )
             )
         }
@@ -3124,7 +3125,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 }
                 is GoogleSignInOutcome.Cancelled -> {
                     _uiState.update {
-                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false))
+                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false, isErrorMessage = false))
                     }
                 }
                 is GoogleSignInOutcome.Failure -> {
@@ -3134,7 +3135,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                             cloudSync = it.cloudSync.copy(
                                 isAuthInProgress = false,
                                 status = if (it.cloudSync.user != null) CloudSyncStatus.ERROR else CloudSyncStatus.SIGNED_OUT,
-                                statusMessage = if (isAr) outcome.messageAr else outcome.messageEn
+                                statusMessage = if (isAr) outcome.messageAr else outcome.messageEn,
+                                isErrorMessage = true
                             )
                         )
                     }
@@ -3149,12 +3151,12 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 is GoogleSignInOutcome.Success -> onCloudUserAuthenticated(outcome.profile)
                 is GoogleSignInOutcome.Cancelled -> {
                     _uiState.update {
-                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false))
+                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false, isErrorMessage = false))
                     }
                 }
                 is GoogleSignInOutcome.FallbackIntentRequired -> {
                     _uiState.update {
-                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false))
+                        it.copy(cloudSync = it.cloudSync.copy(isAuthInProgress = false, isErrorMessage = false))
                     }
                 }
                 is GoogleSignInOutcome.Failure -> {
@@ -3163,8 +3165,9 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(
                             cloudSync = it.cloudSync.copy(
                                 isAuthInProgress = false,
-                                status = CloudSyncStatus.ERROR,
-                                statusMessage = if (isAr) outcome.messageAr else outcome.messageEn
+                                status = if (it.cloudSync.user != null) CloudSyncStatus.ERROR else CloudSyncStatus.SIGNED_OUT,
+                                statusMessage = if (isAr) outcome.messageAr else outcome.messageEn,
+                                isErrorMessage = true
                             )
                         )
                     }
@@ -3181,7 +3184,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     status = CloudSyncStatus.SYNCING,
                     lastSyncedAtMillis = it.cloudSync.lastSyncedAtMillis,
                     statusMessage = null,
-                    isAuthInProgress = false
+                    isAuthInProgress = false,
+                    isErrorMessage = false
                 )
             )
         }
@@ -3286,7 +3290,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                                     statusMessage = if (isManual) {
                                         if (isAr) "تمت المزامنة والدمج الذكي مع السحابة بنجاح"
                                         else "Cloud smart merge & sync completed"
-                                    } else null
+                                    } else null,
+                                    isErrorMessage = false
                                 )
                             )
                         }
@@ -3309,7 +3314,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                                     else "Offline — saved locally and queued for sync"
                                 } else {
                                     err.localizedMessage ?: if (isAr) "تعذّرت المزامنة السحابية مؤقتاً" else "Cloud sync failed temporarily"
-                                }
+                                },
+                                isErrorMessage = online
                             )
                         )
                     }

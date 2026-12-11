@@ -37,7 +37,8 @@ data class CloudSyncUiState(
     val status: CloudSyncStatus = CloudSyncStatus.SIGNED_OUT,
     val lastSyncedAtMillis: Long = 0L,
     val statusMessage: String? = null,
-    val isAuthInProgress: Boolean = false
+    val isAuthInProgress: Boolean = false,
+    val isErrorMessage: Boolean = false
 ) {
     val isSignedIn: Boolean
         get() = user != null && user.uid.isNotBlank()

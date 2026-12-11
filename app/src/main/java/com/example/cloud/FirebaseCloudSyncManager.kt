@@ -152,7 +152,13 @@ class FirebaseCloudSyncManager(private val context: Context) {
     ): Result<CloudMergeResult> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             val db = obtainFirestore()
-                ?: return@withLock Result.failure(IllegalStateException("Firestore unavailable"))
+                ?: return@withLock Result.failure(
+                    IllegalStateException(
+                        FirebaseAuthHelper.getLastInitFailureReason()
+                            ?.let { "Firestore unavailable ($it)" }
+                            ?: "Firestore unavailable"
+                    )
+                )
             val uid = profile.uid.trim()
             if (uid.isEmpty()) {
                 return@withLock Result.failure(IllegalArgumentException("Blank user UID"))
@@ -281,7 +287,13 @@ class FirebaseCloudSyncManager(private val context: Context) {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         syncMutex.withLock {
             val db = obtainFirestore()
-                ?: return@withLock Result.failure(IllegalStateException("Firestore unavailable"))
+                ?: return@withLock Result.failure(
+                    IllegalStateException(
+                        FirebaseAuthHelper.getLastInitFailureReason()
+                            ?.let { "Firestore unavailable ($it)" }
+                            ?: "Firestore unavailable"
+                    )
+                )
             val uid = profile.uid.trim()
             if (uid.isEmpty()) return@withLock Result.failure(IllegalArgumentException("Blank UID"))
             resetDiffCacheIfUserChanged(uid)
