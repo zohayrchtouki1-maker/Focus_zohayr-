@@ -171,6 +171,8 @@ fun SettingsDialog(
     var expandGeneralSection by remember { mutableStateOf(false) }
     var expandAppearanceSection by remember { mutableStateOf(false) }
     var showUserGuideDialog by remember { mutableStateOf(false) }
+    var showBackupAndSyncSubScreen by remember { mutableStateOf(false) }
+    var showProfileLevelsSheet by remember { mutableStateOf(false) }
 
     fun trigger3xExportFailureWarning(reason: String) {
         val cleanReason = reason.ifBlank { "تعذر الوصول إلى مجلد Documents/FocusTomato" }
@@ -309,30 +311,63 @@ fun SettingsDialog(
     val userLevel = remember(harvestedTomatoes, settings.language) {
         FocusGamification.computeUserLevel(harvestedTomatoes, settings.language)
     }
+    val displayName = remember(uiState.userProfile.name, cloudSync.user?.displayName, settings.language) {
+        FocusGamification.resolveDisplayName(
+            profileName = uiState.userProfile.name,
+            cloudDisplayName = cloudSync.user?.displayName,
+            language = settings.language
+        )
+    }
+    val userAvatar = uiState.userProfile.avatarEmoji.ifBlank { "🍅" }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = DarkBackground
-    ) {
-        Column(
+    val syncStatusDotColor = when (cloudSync.status) {
+        CloudSyncStatus.SYNCED -> ForestEmerald
+        CloudSyncStatus.SYNCING -> SunlightGold
+        CloudSyncStatus.OFFLINE_PENDING -> SunlightGold
+        CloudSyncStatus.ERROR -> PriorityHighColor
+        CloudSyncStatus.SIGNED_OUT -> DarkTextSecondary
+    }
+    val syncStatusCompactLabel = when (cloudSync.status) {
+        CloudSyncStatus.SYNCED -> if (isArabic) "متزامن" else "Synced"
+        CloudSyncStatus.SYNCING -> if (isArabic) "جارٍ المزامنة" else "Syncing"
+        CloudSyncStatus.OFFLINE_PENDING -> if (isArabic) "بانتظار الاتصال" else "Pending"
+        CloudSyncStatus.ERROR -> if (isArabic) "تعذّر مؤقتاً" else "Paused"
+        CloudSyncStatus.SIGNED_OUT -> if (isArabic) "محلي" else "Local"
+    }
+    val syncStatusIcon = when (cloudSync.status) {
+        CloudSyncStatus.SYNCED -> Icons.Default.CloudDone
+        CloudSyncStatus.SYNCING -> Icons.Default.CloudSync
+        CloudSyncStatus.OFFLINE_PENDING -> Icons.Default.CloudOff
+        CloudSyncStatus.ERROR -> Icons.Default.Warning
+        CloudSyncStatus.SIGNED_OUT -> Icons.Default.CloudQueue
+    }
+
+    if (showBackupAndSyncSubScreen) {
+        BackHandler { showBackupAndSyncSubScreen = false }
+        Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .then(if (!isEmbeddedTab) Modifier.navigationBarsPadding() else Modifier)
+                .testTag("backup_and_sync_subscreen"),
+            color = DarkBackground
         ) {
-            // Unified Matte Top Bar
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .then(if (!isEmbeddedTab) Modifier.navigationBarsPadding() else Modifier)
             ) {
-                if (!isEmbeddedTab) {
+                // Sub-screen Top Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(
-                        onClick = onDismiss,
+                        onClick = { showBackupAndSyncSubScreen = false },
                         modifier = Modifier
-                            .size(40.dp)
-                            .testTag("close_settings_button")
+                            .size(48.dp)
+                            .testTag("close_backup_and_sync_subscreen_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
@@ -341,208 +376,355 @@ fun SettingsDialog(
                             modifier = Modifier.size(26.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-                Column(modifier = Modifier.weight(1f)) {
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = s.settingsTitle,
-                        fontSize = 20.sp,
+                        text = when (settings.language) {
+                            AppLanguage.AR -> "النسخ الاحتياطي والمزامنة"
+                            AppLanguage.EN -> "Backup & Sync"
+                            AppLanguage.FR -> "Sauvegarde et synchro"
+                        },
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
-                        color = DarkTextPrimary
+                        color = DarkTextPrimary,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        text = userLevel.badgeLabel,
-                        fontSize = 11.sp,
-                        color = DarkTextSecondary
-                    )
-                }
-                TomatoCounterPill(count = harvestedTomatoes)
-            }
-
-            // Grouped matte-dark cards (16dp radius, 1dp subtle border)
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 6.dp,
-                    bottom = if (isEmbeddedTab) MatteDockBottomClearance + 24.dp else 28.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                // Group 0: Hybrid Cloud Sync & Google Account ("المزامنة السحابية الهجينة")
-                item {
-                    GroupedSettingsCard {
-                        val statusDotColor = when (cloudSync.status) {
-                            CloudSyncStatus.SYNCED -> ForestEmerald
-                            CloudSyncStatus.SYNCING -> SunlightGold
-                            CloudSyncStatus.OFFLINE_PENDING -> SunlightGold
-                            CloudSyncStatus.ERROR -> PriorityHighColor
-                            CloudSyncStatus.SIGNED_OUT -> DarkTextSecondary
-                        }
-                        val statusIcon = when (cloudSync.status) {
-                            CloudSyncStatus.SYNCED -> Icons.Default.CloudDone
-                            CloudSyncStatus.SYNCING -> Icons.Default.CloudSync
-                            CloudSyncStatus.OFFLINE_PENDING -> Icons.Default.CloudOff
-                            CloudSyncStatus.ERROR -> Icons.Default.Warning
-                            CloudSyncStatus.SIGNED_OUT -> Icons.Default.CloudQueue
-                        }
-
+                    Surface(
+                        shape = CircleShape,
+                        color = DarkSurface,
+                        border = BorderStroke(1.dp, DarkBorderSubtle)
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(contentAlignment = Alignment.BottomEnd) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(DarkSurfaceVariant)
-                                        .border(1.dp, DarkOutline, CircleShape),
-                                    contentAlignment = Alignment.Center
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(syncStatusDotColor)
+                            )
+                            Text(
+                                text = syncStatusCompactLabel,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (cloudSync.status == CloudSyncStatus.SYNCED) ForestEmerald else DarkTextSecondary
+                            )
+                        }
+                    }
+                }
+
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 6.dp,
+                        bottom = if (isEmbeddedTab) MatteDockBottomClearance + 24.dp else 28.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Group 0: Hybrid Cloud Sync & Google Account ("المزامنة السحابية الهجينة")
+                    item {
+                        GroupedSettingsCard {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(DarkSurfaceVariant)
+                                            .border(1.dp, DarkOutline, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        val initial = cloudSync.user?.displayName?.firstOrNull()?.uppercaseChar()
+                                            ?: cloudSync.user?.email?.firstOrNull()?.uppercaseChar()
+                                        if (cloudSync.isSignedIn && initial != null) {
+                                            Text(
+                                                text = initial.toString(),
+                                                fontSize = 17.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = CoralPrimary
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = syncStatusIcon,
+                                                contentDescription = null,
+                                                tint = CoralPrimary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(syncStatusDotColor)
+                                            .border(1.5.dp, DarkSurface, CircleShape)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    val initial = cloudSync.user?.displayName?.firstOrNull()?.uppercaseChar()
-                                        ?: cloudSync.user?.email?.firstOrNull()?.uppercaseChar()
-                                    if (cloudSync.isSignedIn && initial != null) {
+                                    Text(
+                                        text = if (isArabic) "المزامنة السحابية الهجينة (Firebase)" else "Hybrid Cloud Sync (Firebase)",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DarkTextPrimary
+                                    )
+                                    if (cloudSync.isSignedIn) {
+                                        val userTitle = cloudSync.user?.displayName?.takeIf { it.isNotBlank() }
+                                            ?: cloudSync.user?.email.orEmpty()
+                                        if (userTitle.isNotBlank()) {
+                                            Text(
+                                                text = userTitle,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = DarkTextPrimary
+                                            )
+                                        }
+                                        if (!cloudSync.user?.displayName.isNullOrBlank() && !cloudSync.user?.email.isNullOrBlank()) {
+                                            Text(
+                                                text = cloudSync.user?.email.orEmpty(),
+                                                fontSize = 11.sp,
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                color = DarkTextSecondary
+                                            )
+                                        }
+                                        val syncStatusLine = when (cloudSync.status) {
+                                            CloudSyncStatus.SYNCING -> if (isArabic) "جارٍ المزامنة والدمج الذكي..." else "Syncing & smart-merging..."
+                                            CloudSyncStatus.OFFLINE_PENDING -> if (isArabic) "محفوظ محلياً — بانتظار الاتصال بالإنترنت" else "Saved locally — waiting for internet"
+                                            CloudSyncStatus.ERROR -> if (isArabic) "تعذّرت المزامنة مؤقتاً (محفوظ محلياً)" else "Cloud sync paused (saved locally)"
+                                            else -> if (isArabic) "متزامن سحابياً • $formattedLastCloudSync" else "Cloud synced • $formattedLastCloudSync"
+                                        }
                                         Text(
-                                            text = initial.toString(),
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = CoralPrimary
+                                            text = syncStatusLine,
+                                            fontSize = 11.sp,
+                                            color = if (cloudSync.status == CloudSyncStatus.SYNCED) ForestEmerald else DarkTextSecondary
                                         )
                                     } else {
+                                        Text(
+                                            text = if (isArabic) {
+                                                "وضع الضيف مفعل — يعمل بدون إنترنت مع حفظ محلي كامل"
+                                            } else {
+                                                "Guest Mode active — works 100% offline with local storage"
+                                            },
+                                            fontSize = 12.sp,
+                                            color = DarkTextSecondary
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (!cloudSync.isSignedIn) {
+                                    Button(
+                                        onClick = {
+                                            val act = context.findHostActivity()
+                                            if (act != null) {
+                                                onStartGoogleSignIn(act) { fallbackIntent ->
+                                                    legacyGoogleSignInLauncher.launch(fallbackIntent)
+                                                }
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (isArabic) "يرجى فتح الإعدادات من الشاشة الرئيسية لتسجيل الدخول" else "Open Settings from main screen to sign in",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        enabled = !cloudSync.isAuthInProgress,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CoralPrimary,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("google_sign_in_button")
+                                    ) {
+                                        if (cloudSync.isAuthInProgress) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        } else {
+                                            Icon(Icons.Default.Person, null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
+                                        Text(
+                                            text = if (isArabic) {
+                                                if (cloudSync.isAuthInProgress) "جارٍ تسجيل الدخول..." else "تسجيل الدخول بحساب Google للمزامنة"
+                                            } else {
+                                                if (cloudSync.isAuthInProgress) "Signing in..." else "Sign in with Google for Cloud Sync"
+                                            },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = onSyncCloudNow,
+                                        enabled = cloudSync.status != CloudSyncStatus.SYNCING,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CoralPrimary,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(46.dp)
+                                            .testTag("cloud_sync_now_button")
+                                    ) {
+                                        if (cloudSync.status == CloudSyncStatus.SYNCING) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        } else {
+                                            Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isArabic) "مزامنة ودمج ذكي مع السحابة الآن" else "Sync & Smart Merge Now",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = onSignOutCloud,
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = DarkSurfaceVariant,
+                                            contentColor = DarkTextSecondary
+                                        ),
+                                        border = BorderStroke(1.dp, DarkOutline),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(42.dp)
+                                            .testTag("cloud_sign_out_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isArabic) "تسجيل الخروج (تبقى بياناتك المحلية محفوظة)" else "Sign Out (Keep Local Data)",
+                                            fontSize = 12.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                if (!cloudSync.statusMessage.isNullOrBlank()) {
+                                    Text(
+                                        text = cloudSync.statusMessage,
+                                        fontSize = 12.sp,
+                                        color = if (cloudSync.status == CloudSyncStatus.ERROR) PriorityHighColor else ForestEmerald
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Group 1: Local Backup & Restore ("النسخ الاحتياطي المحلي (JSON)")
+                    item {
+                        GroupedSettingsCard {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(contentAlignment = Alignment.BottomEnd) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .clip(CircleShape)
+                                            .background(DarkSurfaceVariant)
+                                            .border(1.dp, DarkOutline, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
                                         Icon(
-                                            imageVector = statusIcon,
+                                            imageVector = Icons.Default.Folder,
                                             contentDescription = null,
                                             tint = CoralPrimary,
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .clip(CircleShape)
-                                        .background(statusDotColor)
-                                        .border(1.5.dp, DarkSurface, CircleShape)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = if (isArabic) "المزامنة السحابية الهجينة (Firebase)" else "Hybrid Cloud Sync (Firebase)",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DarkTextPrimary
-                                )
-                                if (cloudSync.isSignedIn) {
-                                    val userTitle = cloudSync.user?.displayName?.takeIf { it.isNotBlank() }
-                                        ?: cloudSync.user?.email.orEmpty()
-                                    if (userTitle.isNotBlank()) {
-                                        Text(
-                                            text = userTitle,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = DarkTextPrimary
-                                        )
-                                    }
-                                    if (!cloudSync.user?.displayName.isNullOrBlank() && !cloudSync.user?.email.isNullOrBlank()) {
-                                        Text(
-                                            text = cloudSync.user?.email.orEmpty(),
-                                            fontSize = 11.sp,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            color = DarkTextSecondary
-                                        )
-                                    }
-                                    val syncStatusLine = when (cloudSync.status) {
-                                        CloudSyncStatus.SYNCING -> if (isArabic) "جارٍ المزامنة والدمج الذكي..." else "Syncing & smart-merging..."
-                                        CloudSyncStatus.OFFLINE_PENDING -> if (isArabic) "محفوظ محلياً — بانتظار الاتصال بالإنترنت" else "Saved locally — waiting for internet"
-                                        CloudSyncStatus.ERROR -> if (isArabic) "تعذّرت المزامنة مؤقتاً (محفوظ محلياً)" else "Cloud sync paused (saved locally)"
-                                        else -> if (isArabic) "متزامن سحابياً • $formattedLastCloudSync" else "Cloud synced • $formattedLastCloudSync"
-                                    }
-                                    Text(
-                                        text = syncStatusLine,
-                                        fontSize = 11.sp,
-                                        color = if (cloudSync.status == CloudSyncStatus.SYNCED) ForestEmerald else DarkTextSecondary
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(ForestEmerald)
+                                            .border(1.5.dp, DarkSurface, CircleShape)
                                     )
-                                } else {
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (isArabic) "النسخ الاحتياطي المحلي (JSON)" else "Local Backup (JSON)",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DarkTextPrimary
+                                    )
                                     Text(
                                         text = if (isArabic) {
-                                            "وضع الضيف مفعل — يعمل بدون إنترنت مع حفظ محلي كامل"
+                                            "آخر نسخ تلقائي: $formattedLastAutoBackup"
                                         } else {
-                                            "Guest Mode active — works 100% offline with local storage"
+                                            "Last auto-backup: $formattedLastAutoBackup"
                                         },
                                         fontSize = 12.sp,
+                                        color = DarkTextSecondary,
+                                        modifier = Modifier.testTag("last_auto_backup_subtitle")
+                                    )
+                                    Text(
+                                        text = "${FocusRepository.BACKUP_DISPLAY_PATH}/${FocusRepository.AUTO_BACKUP_FILE_NAME}",
+                                        fontSize = 11.sp,
+                                        fontFamily = JetBrainsMonoFontFamily,
                                         color = DarkTextSecondary
                                     )
                                 }
                             }
-                        }
 
-                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
+                            HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
 
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (!cloudSync.isSignedIn) {
-                                Button(
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                PermissionStatusRow(
+                                    label = if (isArabic) "الوصول إلى جميع الملفات (للنسخ الدائم)" else "All Files Access (Persistent Backup)",
+                                    isGranted = permSnapshot.allFilesAccessGranted,
+                                    s = s,
                                     onClick = {
-                                        val act = context.findHostActivity()
-                                        if (act != null) {
-                                            onStartGoogleSignIn(act) { fallbackIntent ->
-                                                legacyGoogleSignInLauncher.launch(fallbackIntent)
-                                            }
-                                        } else {
-                                            Toast.makeText(
-                                                context,
-                                                if (isArabic) "يرجى فتح الإعدادات من الشاشة الرئيسية لتسجيل الدخول" else "Open Settings from main screen to sign in",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    },
-                                    enabled = !cloudSync.isAuthInProgress,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = CoralPrimary,
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(46.dp)
-                                        .testTag("google_sign_in_button")
-                                ) {
-                                    if (cloudSync.isAuthInProgress) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                    } else {
-                                        Icon(Icons.Default.Person, null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        SystemPermissionsHelper.openAllFilesAccessSettings(context)
                                     }
-                                    Text(
-                                        text = if (isArabic) {
-                                            if (cloudSync.isAuthInProgress) "جارٍ تسجيل الدخول..." else "تسجيل الدخول بحساب Google للمزامنة"
-                                        } else {
-                                            if (cloudSync.isAuthInProgress) "Signing in..." else "Sign in with Google for Cloud Sync"
-                                        },
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
-                                    )
-                                }
-                            } else {
+                                )
+
+                                // 1. Manual Export Button (تصدير نسخة يدوية الآن)
                                 Button(
-                                    onClick = onSyncCloudNow,
-                                    enabled = cloudSync.status != CloudSyncStatus.SYNCING,
+                                    onClick = { triggerManualExportNow() },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = CoralPrimary,
                                         contentColor = Color.White
@@ -551,28 +733,48 @@ fun SettingsDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(46.dp)
-                                        .testTag("cloud_sync_now_button")
+                                        .testTag("export_json_button")
                                 ) {
-                                    if (cloudSync.status == CloudSyncStatus.SYNCING) {
-                                        CircularProgressIndicator(
-                                            color = Color.White,
-                                            strokeWidth = 2.dp,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    } else {
-                                        Icon(Icons.Default.Refresh, null, modifier = Modifier.size(18.dp))
-                                    }
+                                    Icon(Icons.Default.SaveAlt, null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (isArabic) "مزامنة ودمج ذكي مع السحابة الآن" else "Sync & Smart Merge Now",
+                                        text = if (isArabic) "تصدير نسخة يدوية الآن" else "Export Manual Backup Now",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
                                     )
                                 }
 
+                                // 2. Manual Import / Restore Button (استعادة من ملف نسخ احتياطي)
                                 OutlinedButton(
-                                    onClick = onSignOutCloud,
+                                    onClick = {
+                                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = DarkSurfaceVariant,
+                                        contentColor = DarkTextPrimary
+                                    ),
+                                    border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(46.dp)
+                                        .testTag("import_json_button")
+                                ) {
+                                    Icon(Icons.Default.Upload, null, tint = CoralPrimary, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = if (isArabic) "استعادة من ملف نسخ احتياطي" else "Restore from Backup File",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = DarkTextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                // Secondary Share Option (مشاركة النسخة عبر التطبيقات)
+                                OutlinedButton(
+                                    onClick = { triggerShareBackupSheet() },
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         containerColor = DarkSurfaceVariant,
@@ -582,255 +784,222 @@ fun SettingsDialog(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(42.dp)
-                                        .testTag("cloud_sign_out_button")
+                                        .testTag("share_backup_file_button")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(17.dp))
+                                    Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (isArabic) "تسجيل الخروج (تبقى بياناتك المحلية محفوظة)" else "Sign Out (Keep Local Data)",
+                                        text = if (isArabic) {
+                                            "مشاركة ملف النسخة الاحتياطية (Share)"
+                                        } else {
+                                            "Share Backup File"
+                                        },
                                         fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
                                         maxLines = 1
                                     )
                                 }
-                            }
 
-                            if (!cloudSync.statusMessage.isNullOrBlank()) {
-                                Text(
-                                    text = cloudSync.statusMessage,
-                                    fontSize = 12.sp,
-                                    color = if (cloudSync.status == CloudSyncStatus.ERROR) PriorityHighColor else ForestEmerald
-                                )
+                                // Reset Demo / Local Data
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            onResetDemoData()
+                                            backupIsError = false
+                                            backupFeedback = if (isArabic) {
+                                                "تمت إعادة ضبط البيانات بنجاح."
+                                            } else {
+                                                "Data reset completed successfully."
+                                            }
+                                        }
+                                        .padding(vertical = 6.dp)
+                                        .testTag("reset_demo_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.RestartAlt,
+                                        null,
+                                        tint = DarkTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = s.resetDemoData,
+                                        fontSize = 12.sp,
+                                        color = DarkTextSecondary
+                                    )
+                                }
+
+                                if (backupFeedback != null) {
+                                    val bannerColor = if (backupIsError) PriorityHighColor else ForestEmerald
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = bannerColor.copy(alpha = 0.14f),
+                                        border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("backup_feedback_banner")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (backupIsError) Icons.Default.Warning else Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = bannerColor,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = backupFeedback!!,
+                                                fontSize = 12.sp,
+                                                color = bannerColor,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
-
-                // Group 1: Local Backup & Restore ("النسخ الاحتياطي المحلي (JSON)")
-                item {
-                    GroupedSettingsCard {
-                        Row(
+            }
+        }
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = DarkBackground
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .then(if (!isEmbeddedTab) Modifier.navigationBarsPadding() else Modifier)
+            ) {
+                // Unified Matte Top Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!isEmbeddedTab) {
+                        IconButton(
+                            onClick = onDismiss,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(40.dp)
+                                .testTag("close_settings_button")
                         ) {
-                            Box(contentAlignment = Alignment.BottomEnd) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(CircleShape)
-                                        .background(DarkSurfaceVariant)
-                                        .border(1.dp, DarkOutline, CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = CoralPrimary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(11.dp)
-                                        .clip(CircleShape)
-                                        .background(ForestEmerald)
-                                        .border(1.5.dp, DarkSurface, CircleShape)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = if (isArabic) "النسخ الاحتياطي المحلي (JSON)" else "Local Backup (JSON)",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DarkTextPrimary
-                                )
-                                Text(
-                                    text = if (isArabic) {
-                                        "آخر نسخ تلقائي: $formattedLastAutoBackup"
-                                    } else {
-                                        "Last auto-backup: $formattedLastAutoBackup"
-                                    },
-                                    fontSize = 12.sp,
-                                    color = DarkTextSecondary,
-                                    modifier = Modifier.testTag("last_auto_backup_subtitle")
-                                )
-                                Text(
-                                    text = "${FocusRepository.BACKUP_DISPLAY_PATH}/${FocusRepository.AUTO_BACKUP_FILE_NAME}",
-                                    fontSize = 11.sp,
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    color = DarkTextSecondary
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = DarkOutline, thickness = 0.8.dp)
-
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            PermissionStatusRow(
-                                label = if (isArabic) "الوصول إلى جميع الملفات (للنسخ الدائم)" else "All Files Access (Persistent Backup)",
-                                isGranted = permSnapshot.allFilesAccessGranted,
-                                s = s,
-                                onClick = {
-                                    SystemPermissionsHelper.openAllFilesAccessSettings(context)
-                                }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = s.cancel,
+                                tint = DarkTextPrimary,
+                                modifier = Modifier.size(26.dp)
                             )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = s.settingsTitle,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkTextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TomatoCounterPill(count = harvestedTomatoes)
+                }
 
-                            // 1. Manual Export Button (تصدير نسخة يدوية الآن)
-                            Button(
-                                onClick = { triggerManualExportNow() },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = CoralPrimary,
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp)
-                                    .testTag("export_json_button")
-                            ) {
-                                Icon(Icons.Default.SaveAlt, null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (isArabic) "تصدير نسخة يدوية الآن" else "Export Manual Backup Now",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
+                // Interactive Clickable User Profile Header Pill (opens full Levels & Achievements sheet)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 10.dp)
+                ) {
+                    InteractiveProfileHeaderPill(
+                        avatarEmoji = userAvatar,
+                        displayName = displayName,
+                        levelBadge = userLevel.badgeLabel,
+                        onClick = { showProfileLevelsSheet = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "settings_header_profile_pill"
+                    )
+                }
 
-                            // 2. Manual Import / Restore Button (استعادة من ملف نسخ احتياطي)
-                            OutlinedButton(
-                                onClick = {
-                                    importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = DarkSurfaceVariant,
-                                    contentColor = DarkTextPrimary
-                                ),
-                                border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.65f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(46.dp)
-                                    .testTag("import_json_button")
-                            ) {
-                                Icon(Icons.Default.Upload, null, tint = CoralPrimary, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (isArabic) "استعادة من ملف نسخ احتياطي" else "Restore from Backup File",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = DarkTextPrimary,
-                                    maxLines = 1
-                                )
-                            }
-
-                            // Secondary Share Option (مشاركة النسخة عبر التطبيقات)
-                            OutlinedButton(
-                                onClick = { triggerShareBackupSheet() },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = DarkSurfaceVariant,
-                                    contentColor = DarkTextSecondary
-                                ),
-                                border = BorderStroke(1.dp, DarkOutline),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                                    .testTag("share_backup_file_button")
-                            ) {
-                                Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (isArabic) {
-                                        "مشاركة ملف النسخة الاحتياطية (Share)"
-                                    } else {
-                                        "Share Backup File"
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1
-                                )
-                            }
-
-                            // Reset Demo / Local Data
+                // Grouped matte-dark cards (16dp radius, 1dp subtle border)
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 4.dp,
+                        bottom = if (isEmbeddedTab) MatteDockBottomClearance + 24.dp else 28.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Compact Backup & Sync Entry Row (collapses ONLY Firebase Sync & Local Backup into dedicated sub-screen)
+                    item {
+                        GroupedSettingsCard {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        onResetDemoData()
-                                        backupIsError = false
-                                        backupFeedback = if (isArabic) {
-                                            "تمت إعادة ضبط البيانات بنجاح."
-                                        } else {
-                                            "Data reset completed successfully."
-                                        }
-                                    }
-                                    .padding(vertical = 6.dp)
-                                    .testTag("reset_demo_button"),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                                    .clickable { showBackupAndSyncSubScreen = true }
+                                    .padding(horizontal = 14.dp, vertical = 15.dp)
+                                    .testTag("open_backup_and_sync_row"),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    Icons.Default.RestartAlt,
-                                    null,
-                                    tint = DarkTextSecondary,
-                                    modifier = Modifier.size(16.dp)
+                                    imageVector = syncStatusIcon,
+                                    contentDescription = null,
+                                    tint = CoralPrimary,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Text(
-                                    text = s.resetDemoData,
-                                    fontSize = 12.sp,
-                                    color = DarkTextSecondary
+                                    text = when (settings.language) {
+                                        AppLanguage.AR -> "النسخ الاحتياطي والمزامنة"
+                                        AppLanguage.EN -> "Backup & Sync"
+                                        AppLanguage.FR -> "Sauvegarde et synchro"
+                                    },
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = DarkTextPrimary,
+                                    modifier = Modifier.weight(1f)
                                 )
-                            }
-
-                            if (backupFeedback != null) {
-                                val bannerColor = if (backupIsError) PriorityHighColor else ForestEmerald
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = bannerColor.copy(alpha = 0.14f),
-                                    border = BorderStroke(1.dp, bannerColor.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("backup_feedback_banner")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(end = 6.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (backupIsError) Icons.Default.Warning else Icons.Default.CheckCircle,
-                                            contentDescription = null,
-                                            tint = bannerColor,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Text(
-                                            text = backupFeedback!!,
-                                            fontSize = 12.sp,
-                                            color = bannerColor,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(syncStatusDotColor)
+                                    )
+                                    Text(
+                                        text = syncStatusCompactLabel,
+                                        fontSize = 12.sp,
+                                        color = if (cloudSync.status == CloudSyncStatus.SYNCED) ForestEmerald else DarkTextSecondary
+                                    )
                                 }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = DarkTextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
-                }
 
-                // Group 2: مؤقت بومودورو + إدارة المشاريع
-                item {
-                    GroupedSettingsCard {
+                    // Group 2: مؤقت بومودورو + إدارة المشاريع
+                    item {
+                        GroupedSettingsCard {
                         SettingsChevronRow(
                             title = if (isArabic) "مؤقت بومودورو" else s.pomodoroSettings,
                             valueText = "${settings.pomodoroMinutes} ${s.minutesShort}",
@@ -1313,6 +1482,16 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+    }
+
+    // Interactive Profile & Levels Modal Sheet (opened by tapping the Settings Profile Header)
+    if (showProfileLevelsSheet) {
+        ProfileLevelsModalSheet(
+            uiState = uiState,
+            onDismiss = { showProfileLevelsSheet = false },
+            onOpenAvatarPicker = onOpenAvatarPicker
+        )
     }
 
     // Detailed Live Export Summary Dialog on Manual Backup

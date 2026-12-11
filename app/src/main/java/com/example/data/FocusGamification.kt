@@ -13,7 +13,29 @@ data class UserLevelInfo(
     val title: String,
     val badgeLabel: String,
     val nextLevelTomatoes: Int?,
-    val progressToNext: Float
+    val progressToNext: Float,
+    val currentTomatoes: Int = 0,
+    val remainingToNextLevel: Int = 0,
+    val nextLevelNumber: Int? = null
+)
+
+data class LevelRoadmapItem(
+    val level: Int,
+    val title: String,
+    val minTomatoes: Int,
+    val maxTomatoes: Int?,
+    val isUnlocked: Boolean,
+    val isCurrent: Boolean
+)
+
+data class AchievementItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val emoji: String,
+    val isUnlocked: Boolean,
+    val progressText: String,
+    val progressFraction: Float
 )
 
 data class DailyProgressSummary(
@@ -40,6 +62,30 @@ data class PeriodComparisonSummary(
 
 object FocusGamification {
 
+    private val AllLevelTiers = listOf(
+        LevelTier(1, 0, 10, "مبتدئ التركيز", "Focus Starter", "Débutant Focus"),
+        LevelTier(2, 10, 25, "مثابر", "Persistent", "Persévérant"),
+        LevelTier(3, 25, 50, "خبير التركيز", "Focus Expert", "Expert Focus"),
+        LevelTier(4, 50, 100, "سيد الإنتاجية", "Productivity Master", "Maître Productivité"),
+        LevelTier(5, 100, null, "أسطورة التركيز", "Focus Legend", "Légende Focus")
+    )
+
+    fun resolveDisplayName(
+        profileName: String,
+        cloudDisplayName: String?,
+        language: AppLanguage
+    ): String {
+        val cleanProfile = profileName.trim()
+        if (cleanProfile.isNotEmpty()) return cleanProfile
+        val cleanCloud = cloudDisplayName?.trim().orEmpty()
+        if (cleanCloud.isNotEmpty()) return cleanCloud
+        return when (language) {
+            AppLanguage.AR -> "بطل التركيز"
+            AppLanguage.EN -> "Focus Hero"
+            AppLanguage.FR -> "Héros Focus"
+        }
+    }
+
     fun effectiveHarvestedTomatoes(
         forestState: ForestState,
         focusRecords: List<FocusRecord>
@@ -60,34 +106,195 @@ object FocusGamification {
 
     fun computeUserLevel(harvestedTomatoes: Int, language: AppLanguage): UserLevelInfo {
         val count = harvestedTomatoes.coerceAtLeast(0)
-        val (level, minT, maxT, ar, en, fr) = when {
-            count < 10 -> LevelTier(1, 0, 10, "مبتدئ التركيز", "Focus Starter", "Débutant Focus")
-            count < 25 -> LevelTier(2, 10, 25, "مثابر", "Persistent", "Persévérant")
-            count < 50 -> LevelTier(3, 25, 50, "خبير التركيز", "Focus Expert", "Expert Focus")
-            count < 100 -> LevelTier(4, 50, 100, "سيد الإنتاجية", "Productivity Master", "Maître Productivité")
-            else -> LevelTier(5, 100, null, "أسطورة التركيز", "Focus Legend", "Légende Focus")
-        }
-        val title = when (language) {
-            AppLanguage.AR -> ar
-            AppLanguage.EN -> en
-            AppLanguage.FR -> fr
-        }
+        val tier = AllLevelTiers.firstOrNull { t ->
+            t.maxT == null || count < t.maxT
+        } ?: AllLevelTiers.last()
+
+        val title = tier.titleFor(language)
         val badgeLabel = when (language) {
-            AppLanguage.AR -> "المستوى $level • $title"
-            AppLanguage.EN -> "Level $level • $title"
-            AppLanguage.FR -> "Niveau $level • $title"
+            AppLanguage.AR -> "المستوى ${tier.level} • $title"
+            AppLanguage.EN -> "Level ${tier.level} • $title"
+            AppLanguage.FR -> "Niveau ${tier.level} • $title"
         }
-        val progress = if (maxT == null) {
+        val progress = if (tier.maxT == null) {
             1f
         } else {
-            ((count - minT).toFloat() / (maxT - minT).coerceAtLeast(1)).coerceIn(0f, 1f)
+            ((count - tier.minT).toFloat() / (tier.maxT - tier.minT).coerceAtLeast(1)).coerceIn(0f, 1f)
         }
+        val remaining = if (tier.maxT == null) 0 else (tier.maxT - count).coerceAtLeast(0)
+        val nextLevelNum = if (tier.maxT == null) null else tier.level + 1
         return UserLevelInfo(
-            level = level,
+            level = tier.level,
             title = title,
             badgeLabel = badgeLabel,
-            nextLevelTomatoes = maxT,
-            progressToNext = progress
+            nextLevelTomatoes = tier.maxT,
+            progressToNext = progress,
+            currentTomatoes = count,
+            remainingToNextLevel = remaining,
+            nextLevelNumber = nextLevelNum
+        )
+    }
+
+    fun getLevelsRoadmap(
+        harvestedTomatoes: Int,
+        language: AppLanguage
+    ): List<LevelRoadmapItem> {
+        val count = harvestedTomatoes.coerceAtLeast(0)
+        val currentLevel = computeUserLevel(count, language).level
+        return AllLevelTiers.map { tier ->
+            LevelRoadmapItem(
+                level = tier.level,
+                title = tier.titleFor(language),
+                minTomatoes = tier.minT,
+                maxTomatoes = tier.maxT,
+                isUnlocked = count >= tier.minT,
+                isCurrent = tier.level == currentLevel
+            )
+        }
+    }
+
+    fun computeAchievements(
+        forestState: ForestState,
+        focusRecords: List<FocusRecord>,
+        tasks: List<TaskItem>,
+        language: AppLanguage
+    ): List<AchievementItem> {
+        val completedRecords = focusRecords.filter { it.wasCompleted && it.durationMinutes >= 1 }
+        val completedSessions = completedRecords.size
+        val totalFocusMinutes = completedRecords.sumOf { it.durationMinutes }
+        val totalFocusHours = totalFocusMinutes / 60f
+        val harvested = effectiveHarvestedTomatoes(forestState, focusRecords)
+        val (_, bestStreak) = effectiveStreaks(forestState, focusRecords)
+        val completedTasksCount = tasks.count { it.isCompleted }
+        val isAr = language == AppLanguage.AR
+        val isFr = language == AppLanguage.FR
+
+        val hoursFormatted = if (totalFocusHours >= 10f) {
+            "${totalFocusHours.toInt()}"
+        } else {
+            String.format(java.util.Locale.US, "%.1f", totalFocusHours)
+        }
+
+        return listOf(
+            AchievementItem(
+                id = "first_session",
+                title = when {
+                    isAr -> "البداية القوية"
+                    isFr -> "Premier pas"
+                    else -> "First Spark"
+                },
+                subtitle = when {
+                    isAr -> "أكمل أول جلسة تركيز بنجاح"
+                    isFr -> "Complétez votre 1re session focus"
+                    else -> "Complete your first focus session"
+                },
+                emoji = "🌱",
+                isUnlocked = completedSessions >= 1,
+                progressText = "${completedSessions.coerceAtMost(1)} / 1",
+                progressFraction = (completedSessions / 1f).coerceIn(0f, 1f)
+            ),
+            AchievementItem(
+                id = "streak_3",
+                title = when {
+                    isAr -> "شعلة الاستمرار"
+                    isFr -> "Série de 3 jours"
+                    else -> "3-Day Momentum"
+                },
+                subtitle = when {
+                    isAr -> "حقق سلسلة تركيز لمدة 3 أيام متتالية"
+                    isFr -> "Atteignez 3 jours consécutifs"
+                    else -> "Reach a 3-day focus streak"
+                },
+                emoji = "🔥",
+                isUnlocked = bestStreak >= 3,
+                progressText = if (isAr) "${bestStreak.coerceAtMost(3)} / 3 أيام" else "${bestStreak.coerceAtMost(3)} / 3d",
+                progressFraction = (bestStreak / 3f).coerceIn(0f, 1f)
+            ),
+            AchievementItem(
+                id = "sessions_10",
+                title = when {
+                    isAr -> "إيقاع منضبط"
+                    isFr -> "10 sessions complétées"
+                    else -> "10 Sessions Logged"
+                },
+                subtitle = when {
+                    isAr -> "أنجز 10 جلسات تركيز مكتملة"
+                    isFr -> "Terminez 10 sessions de focus"
+                    else -> "Complete 10 full focus sessions"
+                },
+                emoji = "🍅",
+                isUnlocked = completedSessions >= 10,
+                progressText = "${completedSessions.coerceAtMost(10)} / 10",
+                progressFraction = (completedSessions / 10f).coerceIn(0f, 1f)
+            ),
+            AchievementItem(
+                id = "focus_10h",
+                title = when {
+                    isAr -> "10 ساعات من العمق"
+                    isFr -> "10 heures de focus"
+                    else -> "10 Focus Hours"
+                },
+                subtitle = when {
+                    isAr -> "اجمع 10 ساعات من التركيز العميق"
+                    isFr -> "Cumulez 10 heures de travail profond"
+                    else -> "Accumulate 10 hours of deep focus"
+                },
+                emoji = "⏱️",
+                isUnlocked = totalFocusMinutes >= 600,
+                progressText = if (isAr) "$hoursFormatted / 10 س" else "${hoursFormatted}h / 10h",
+                progressFraction = (totalFocusMinutes / 600f).coerceIn(0f, 1f)
+            ),
+            AchievementItem(
+                id = "streak_7",
+                title = when {
+                    isAr -> "أسبوع بلا توقف"
+                    isFr -> "Semaine parfaite"
+                    else -> "7-Day Unstoppable"
+                },
+                subtitle = when {
+                    isAr -> "حافظ على سلسلة تركيز لـ 7 أيام متتالية"
+                    isFr -> "Maintenez une série de 7 jours"
+                    else -> "Maintain a 7-day focus streak"
+                },
+                emoji = "🏆",
+                isUnlocked = bestStreak >= 7,
+                progressText = if (isAr) "${bestStreak.coerceAtMost(7)} / 7 أيام" else "${bestStreak.coerceAtMost(7)} / 7d",
+                progressFraction = (bestStreak / 7f).coerceIn(0f, 1f)
+            ),
+            AchievementItem(
+                id = "harvest_50",
+                title = when {
+                    isAr -> "حصاد النخبة"
+                    isFr -> "Récolte d'élite"
+                    else -> "Elite Harvest"
+                },
+                subtitle = when {
+                    isAr -> "احصد 50 طماطم وأنجز مهامك بثبات"
+                    isFr -> "Récoltez 50 tomates de focus"
+                    else -> "Harvest 50 focus tomatoes"
+                },
+                emoji = "👑",
+                isUnlocked = harvested >= 50,
+                progressText = "${harvested.coerceAtMost(50)} / 50 🍅",
+                progressFraction = (harvested / 50f).coerceIn(0f, 1f)
+            ),
+            AchievementItem(
+                id = "tasks_15",
+                title = when {
+                    isAr -> "منجز المهام"
+                    isFr -> "Finisseur de tâches"
+                    else -> "Task Finisher"
+                },
+                subtitle = when {
+                    isAr -> "أتمم 15 مهمة من قوائمك ومشاريعك"
+                    isFr -> "Terminez 15 tâches dans vos listes"
+                    else -> "Complete 15 tasks across your lists"
+                },
+                emoji = "✅",
+                isUnlocked = completedTasksCount >= 15,
+                progressText = "${completedTasksCount.coerceAtMost(15)} / 15",
+                progressFraction = (completedTasksCount / 15f).coerceIn(0f, 1f)
+            )
         )
     }
 
@@ -98,7 +305,13 @@ object FocusGamification {
         val ar: String,
         val en: String,
         val fr: String
-    )
+    ) {
+        fun titleFor(language: AppLanguage): String = when (language) {
+            AppLanguage.AR -> ar
+            AppLanguage.EN -> en
+            AppLanguage.FR -> fr
+        }
+    }
 
     fun computeDailyProgress(
         tasks: List<TaskItem>,

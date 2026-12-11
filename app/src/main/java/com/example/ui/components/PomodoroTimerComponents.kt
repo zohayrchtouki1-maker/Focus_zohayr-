@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
@@ -63,8 +65,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +95,7 @@ import com.example.data.FocusGamification
 import com.example.i18n.Strings
 import com.example.i18n.label
 import com.example.model.AppLanguage
+import com.example.model.TaskItem
 import com.example.model.TimerCountMode
 import com.example.model.TimerPhase
 import com.example.model.WhiteNoiseType
@@ -102,11 +108,13 @@ import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.DarkTextMuted
 import com.example.ui.theme.DarkTextPrimary
 import com.example.ui.theme.DarkTextSecondary
+import com.example.ui.theme.ForestContainerDark
 import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LongBreakColor
 import com.example.ui.theme.ShortBreakColor
 import com.example.ui.theme.SunlightGold
+import com.example.ui.theme.TabularStatStyle
 import com.example.ui.theme.TabularTimerStyle
 import com.example.ui.theme.TrackCharcoal
 import com.example.viewmodel.MainUiState
@@ -416,6 +424,114 @@ private fun IsolatedFocusTimerDial(
     }
 }
 
+/**
+ * Isolated composable that collects the 1-second timer tick StateFlow so ONLY the
+ * Current Task card's progress bar and percentage label recompose as the session advances.
+ */
+@Composable
+private fun LiveCurrentTaskProgressBar(
+    timer: TimerUiState,
+    timerTickFlow: StateFlow<TimerTickState>,
+    activeTask: TaskItem?,
+    accentColor: Color,
+    language: AppLanguage
+) {
+    val tick by timerTickFlow.collectAsStateWithLifecycle()
+    val isAr = language == AppLanguage.AR
+    val isFr = language == AppLanguage.FR
+    val isStopwatch = timer.countMode == TimerCountMode.STOPWATCH && timer.phase == TimerPhase.FOCUS
+
+    val targetFraction = when {
+        timer.hasStarted && isStopwatch -> {
+            // Fills progressively across each 25-minute pomodoro cycle in stopwatch mode
+            val cycleSeconds = 25 * 60
+            val elapsedInCycle = tick.stopwatchSeconds % cycleSeconds
+            if (tick.stopwatchSeconds > 0 && elapsedInCycle == 0) 1f
+            else (elapsedInCycle.toFloat() / cycleSeconds.toFloat()).coerceIn(0f, 1f)
+        }
+        timer.hasStarted -> {
+            val total = tick.totalPhaseSeconds.coerceAtLeast(1)
+            val elapsed = (total - tick.remainingSeconds).coerceIn(0, total)
+            (elapsed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+        }
+        activeTask != null -> {
+            if (activeTask.subtasks.isNotEmpty()) {
+                activeTask.subtasks.count { it.isDone }.toFloat() / activeTask.subtasks.size.toFloat()
+            } else {
+                (activeTask.completedPomodoros.toFloat() / activeTask.estimatedPomodoros.coerceAtLeast(1).toFloat())
+                    .coerceIn(0f, 1f)
+            }
+        }
+        else -> 0f
+    }
+
+    val animatedFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = tween(durationMillis = 320),
+        label = "current_task_live_progress"
+    )
+    val percentInt = (targetFraction * 100f).toInt().coerceIn(0, 100)
+    val statusCaption = when {
+        timer.hasStarted -> when {
+            isAr -> "تقدم الجلسة الحالية"
+            isFr -> "Progression de la session"
+            else -> "Live session progress"
+        }
+        activeTask != null -> when {
+            isAr -> "إنجاز المهمة"
+            isFr -> "Avancement de la tâche"
+            else -> "Task completion"
+        }
+        else -> when {
+            isAr -> "تقدم الجلسة"
+            isFr -> "Progression"
+            else -> "Session progress"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("timer_current_task_live_progress"),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = statusCaption,
+                style = MaterialTheme.typography.labelSmall,
+                color = DarkTextMuted
+            )
+            Text(
+                text = "$percentInt%",
+                style = TabularStatStyle.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                color = if (timer.hasStarted || targetFraction > 0f) accentColor else DarkTextSecondary
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(CircleShape)
+                .background(TrackCharcoal)
+        ) {
+            if (animatedFraction > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(animatedFraction.coerceIn(0.02f, 1f))
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(accentColor)
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FocusTimerScreen(
@@ -456,9 +572,20 @@ fun FocusTimerScreen(
     val harvestedTomatoes = remember(uiState.data.forestState, uiState.data.focusRecords) {
         FocusGamification.effectiveHarvestedTomatoes(uiState.data.forestState, uiState.data.focusRecords)
     }
+    val userLevel = remember(harvestedTomatoes, lang) {
+        FocusGamification.computeUserLevel(harvestedTomatoes, lang)
+    }
+    val displayName = remember(uiState.userProfile.name, uiState.cloudSync.user?.displayName, lang) {
+        FocusGamification.resolveDisplayName(
+            profileName = uiState.userProfile.name,
+            cloudDisplayName = uiState.cloudSync.user?.displayName,
+            language = lang
+        )
+    }
 
     var showTaskPickerSheet by remember { mutableStateOf(false) }
-    var showSoundSheet by remember { mutableStateOf(false) }
+    var showSessionOptionsSheet by remember { mutableStateOf(false) }
+    var showProfileLevelsSheet by remember { mutableStateOf(false) }
     var showAbandonDialog by remember { mutableStateOf(false) }
 
     val accentColor = when (timer.phase) {
@@ -508,11 +635,10 @@ fun FocusTimerScreen(
         }
     }
 
-    val greetingLine = remember(lang, uiState.userProfile.name) {
-        FocusGamification.getDynamicGreeting(lang, uiState.userProfile.name)
-    }
     val userAvatar = uiState.userProfile.avatarEmoji.ifBlank { "🍅" }
     val strictActive = timer.strictMode || settings.strictBlockerEnabled
+    val soundActive = settings.whiteNoise != WhiteNoiseType.NONE
+    val hasActiveSessionOption = strictActive || soundActive || timer.countMode == TimerCountMode.STOPWATCH
 
     Box(
         modifier = modifier
@@ -526,54 +652,23 @@ fun FocusTimerScreen(
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(top = 12.dp, bottom = MatteDockBottomClearance + 12.dp),
+                .padding(top = 12.dp, bottom = MatteDockBottomClearance + 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // --- Header: Profile Avatar + Dynamic Greeting | Tomato Pill + Notification Bell ---
+            // --- Header: Interactive Profile Pill | Tomato Counter + Bell + Session Options Button ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(DarkSurface)
-                            .border(1.dp, DarkBorderSubtle, CircleShape)
-                            .clickable(onClick = onOpenAvatarPicker)
-                            .testTag("timer_header_avatar"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = userAvatar, fontSize = 20.sp)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = greetingLine,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = DarkTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val streak = uiState.data.forestState.currentDailyStreak
-                        Text(
-                            text = if (streak > 0) {
-                                if (isAr) "سلسلة $streak أيام 🔥" else "$streak day streak 🔥"
-                            } else {
-                                if (isAr) "وقت الإنجاز الهادئ" else "Calm, deep focus"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DarkTextMuted,
-                            maxLines = 1
-                        )
-                    }
-                }
+                InteractiveProfileHeaderPill(
+                    avatarEmoji = userAvatar,
+                    displayName = displayName,
+                    levelBadge = userLevel.badgeLabel,
+                    onClick = { showProfileLevelsSheet = true },
+                    modifier = Modifier.weight(1f, fill = false),
+                    testTag = "timer_header_profile_pill"
+                )
 
                 Spacer(modifier = Modifier.width(8.dp))
 
@@ -585,6 +680,8 @@ fun FocusTimerScreen(
                         count = harvestedTomatoes,
                         onClick = onOpenAnalytics
                     )
+
+                    // Notification Bell Button
                     Box(
                         modifier = Modifier
                             .size(40.dp)
@@ -602,13 +699,53 @@ fun FocusTimerScreen(
                             modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    // Session Options Button (Sliders / Tune) directly next to Bell
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurface)
+                            .border(
+                                width = 1.dp,
+                                color = if (hasActiveSessionOption) CoralPrimary.copy(alpha = 0.6f) else DarkBorderSubtle,
+                                shape = CircleShape
+                            )
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSessionOptionsSheet = true
+                            }
+                            .testTag("timer_session_options_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = when (lang) {
+                                AppLanguage.AR -> "خيارات الجلسة"
+                                AppLanguage.EN -> "Session Options"
+                                AppLanguage.FR -> "Options de session"
+                            },
+                            tint = if (hasActiveSessionOption) CoralPrimary else DarkTextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if (hasActiveSessionOption) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 7.dp, end = 7.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (strictActive) CoralPrimary else ForestEmerald)
+                            )
+                        }
+                    }
                 }
             }
 
             // Status banner if active (e.g. strict mode warning)
             val banner = uiState.statusBannerMessage
             if (!banner.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -626,7 +763,7 @@ fun FocusTimerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(34.dp))
 
             // --- Center Circular Timer (CLEAN & MATURE — NO MASCOT INSIDE) ---
             IsolatedFocusTimerDial(
@@ -637,15 +774,15 @@ fun FocusTimerScreen(
                 accentColor = accentColor
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(34.dp))
 
-            // --- Timer Controls: Outline Skip | Primary Matte Red CTA | Outline Pause/Stop ---
+            // --- Single Primary Playback Controls Row: Skip | Primary Focus CTA | Stop ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Skip phase outline pill
+                // Skip phase outline pill ("تخطي")
                 OutlinedButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -680,7 +817,7 @@ fun FocusTimerScreen(
                     )
                 }
 
-                // Primary Matte Tomato-Red Pill CTA
+                // Primary Matte Tomato-Red Pill CTA ("بدء التركيز")
                 Button(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -747,58 +884,45 @@ fun FocusTimerScreen(
                     )
                 }
 
-                // Secondary outline pill: Pause/Stop when started, or Stopwatch toggle when idle
+                // Stop outline pill ("إيقاف")
                 OutlinedButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (timer.hasStarted) {
-                            if (timer.isRunning && timer.phase == TimerPhase.FOCUS) {
-                                showAbandonDialog = true
-                            } else {
-                                onStop()
-                            }
+                        if (timer.isRunning && timer.phase == TimerPhase.FOCUS) {
+                            showAbandonDialog = true
                         } else {
-                            val nextMode = if (timer.countMode == TimerCountMode.COUNTDOWN) {
-                                TimerCountMode.STOPWATCH
-                            } else {
-                                TimerCountMode.COUNTDOWN
-                            }
-                            onSetCountMode(nextMode)
+                            onStop()
                         }
                     },
+                    enabled = timer.hasStarted,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("timer_stop_or_mode_button"),
                     shape = CircleShape,
-                    border = BorderStroke(1.dp, DarkBorderSubtle),
+                    border = BorderStroke(
+                        1.dp,
+                        if (timer.hasStarted) CoralPrimary.copy(alpha = 0.45f) else DarkBorderSubtle
+                    ),
                     colors = ButtonDefaults.outlinedButtonColors(
                         containerColor = DarkSurface,
-                        contentColor = DarkTextPrimary
+                        contentColor = DarkTextPrimary,
+                        disabledContainerColor = DarkSurface.copy(alpha = 0.55f),
+                        disabledContentColor = DarkTextSecondary
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
                 ) {
                     Icon(
-                        imageVector = if (timer.hasStarted) Icons.Default.Stop else {
-                            if (timer.countMode == TimerCountMode.COUNTDOWN) Icons.Default.AvTimer else Icons.Default.Timer
-                        },
+                        imageVector = Icons.Default.Stop,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
-                        tint = if (timer.hasStarted) CoralPrimary else DarkTextMuted
+                        tint = if (timer.hasStarted) CoralPrimary else DarkTextSecondary
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = if (timer.hasStarted) {
-                            when (lang) {
-                                AppLanguage.AR -> "إنهاء"
-                                AppLanguage.EN -> "Stop"
-                                AppLanguage.FR -> "Arrêter"
-                            }
-                        } else {
-                            if (timer.countMode == TimerCountMode.COUNTDOWN) {
-                                if (isAr) "إيقاف" else "Up"
-                            } else {
-                                if (isAr) "مؤقت" else "Down"
-                            }
+                        text = when (lang) {
+                            AppLanguage.AR -> "إيقاف"
+                            AppLanguage.EN -> "Stop"
+                            AppLanguage.FR -> "Arrêter"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1
@@ -806,169 +930,9 @@ fun FocusTimerScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(32.dp))
 
-            // --- Quick Session Presets (Horizontal Pill Row) ---
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QuickTimerPresets.forEach { preset ->
-                    val isActive = timer.countMode == TimerCountMode.COUNTDOWN &&
-                        timer.phase == preset.phase &&
-                        timer.totalPhaseSeconds == preset.minutes * 60
-                    val label = when (lang) {
-                        AppLanguage.AR -> preset.labelAr
-                        AppLanguage.EN -> preset.labelEn
-                        AppLanguage.FR -> preset.labelFr
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 40.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onSelectPreset(preset.phase, preset.minutes)
-                            }
-                            .testTag(preset.testTag),
-                        shape = CircleShape,
-                        color = if (isActive) CoralContainerDark else DarkSurface,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isActive) CoralPrimary else DarkBorderSubtle
-                        )
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (isActive) DarkTextPrimary else DarkTextMuted,
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // --- Compact Utility Tools Row: Ambient Sound, Strict Mode Shield, +5m ---
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // White Noise Pill
-                val soundActive = settings.whiteNoise != WhiteNoiseType.NONE
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showSoundSheet = true }
-                        .testTag("timer_white_noise_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (soundActive) DarkSurfaceVariant else DarkSurface,
-                    border = BorderStroke(1.dp, if (soundActive) ForestEmerald.copy(alpha = 0.55f) else DarkBorderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = if (soundActive) Icons.Default.GraphicEq else Icons.Default.MusicNote,
-                            contentDescription = null,
-                            tint = if (soundActive) ForestEmerald else DarkTextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (soundActive) settings.whiteNoise.label(s) else {
-                                if (isAr) "أصوات التركيز" else "Ambient"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (soundActive) DarkTextPrimary else DarkTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // Strict Mode Shield Pill
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenStrictBlockerSetup() }
-                        .testTag("timer_strict_mode_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (strictActive) CoralContainerDark else DarkSurface,
-                    border = BorderStroke(1.dp, if (strictActive) CoralPrimary.copy(alpha = 0.7f) else DarkBorderSubtle)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Security,
-                            contentDescription = null,
-                            tint = if (strictActive) CoralPrimary else DarkTextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (strictActive) {
-                                if (isAr) "الحظر مفعل" else "Blocker On"
-                            } else {
-                                if (isAr) "الوضع الصارم" else "Strict"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (strictActive) DarkTextPrimary else DarkTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // +5m Quick Adjust Pill
-                Surface(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = 42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onAdjustTimeSeconds(5 * 60)
-                        }
-                        .testTag("timer_add_5min_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    color = DarkSurface,
-                    border = BorderStroke(1.dp, DarkBorderSubtle)
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isAr) "+5 د" else "+5m",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = DarkTextMuted
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // --- Current Task Card ---
+            // --- Current Task Card with Live Session Progress Bar ---
             MatteCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1087,33 +1051,488 @@ fun FocusTimerScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
-                // Slim matte progress bar
-                val taskProgress = if (activeTask != null) {
-                    if (activeTask.subtasks.isNotEmpty()) {
-                        activeTask.subtasks.count { it.isDone }.toFloat() / activeTask.subtasks.size.toFloat()
-                    } else {
-                        (activeTask.completedPomodoros.toFloat() / activeTask.estimatedPomodoros.coerceAtLeast(1).toFloat())
-                            .coerceIn(0f, 1f)
-                    }
-                } else {
-                    0f
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(TrackCharcoal)
+                // Isolated live session progress bar (ticks smoothly every second without recomposing parent)
+                LiveCurrentTaskProgressBar(
+                    timer = timer,
+                    timerTickFlow = timerTickFlow,
+                    activeTask = activeTask,
+                    accentColor = accentColor,
+                    language = lang
+                )
+            }
+        }
+    }
+
+    // --- Interactive Profile & Levels Modal Bottom Sheet ---
+    if (showProfileLevelsSheet) {
+        ProfileLevelsModalSheet(
+            uiState = uiState,
+            onDismiss = { showProfileLevelsSheet = false },
+            onOpenAvatarPicker = onOpenAvatarPicker
+        )
+    }
+
+    // --- Sleek Matte-Dark Session Options Modal Bottom Sheet ---
+    if (showSessionOptionsSheet) {
+        val sessionSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showSessionOptionsSheet = false },
+            sheetState = sessionSheetState,
+            containerColor = DarkSurface,
+            contentColor = DarkTextPrimary,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 640.dp)
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("timer_session_options_sheet"),
+                verticalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(taskProgress.coerceIn(0.03f, 1f))
-                            .height(5.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(if (taskProgress > 0f) CoralPrimary else DarkTextSecondary.copy(alpha = 0.3f))
+                            .background(CoralContainerDark)
+                            .border(1.dp, CoralPrimary.copy(alpha = 0.5f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = CoralPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when (lang) {
+                                AppLanguage.AR -> "خيارات الجلسة"
+                                AppLanguage.EN -> "Session Options"
+                                AppLanguage.FR -> "Options de session"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkTextPrimary
+                        )
+                        Text(
+                            text = when (lang) {
+                                AppLanguage.AR -> "المدة، الوضع الصارم، وأصوات التركيز"
+                                AppLanguage.EN -> "Duration, strict mode & focus sounds"
+                                AppLanguage.FR -> "Durée, mode strict et sons d'ambiance"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DarkTextMuted
+                        )
+                    }
+                }
+
+                // 1. Duration Presets + Quick "+5 د" + Mode Switch
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = when (lang) {
+                            AppLanguage.AR -> "مدة الجلسة السريعة"
+                            AppLanguage.EN -> "Duration Presets"
+                            AppLanguage.FR -> "Durées rapides"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkTextPrimary
                     )
+
+                    // 2x2 Grid of Duration Presets
+                    QuickTimerPresets.chunked(2).forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            rowPresets.forEach { preset ->
+                                val isActive = timer.countMode == TimerCountMode.COUNTDOWN &&
+                                    timer.phase == preset.phase &&
+                                    timer.totalPhaseSeconds == preset.minutes * 60
+                                val label = when (lang) {
+                                    AppLanguage.AR -> preset.labelAr
+                                    AppLanguage.EN -> preset.labelEn
+                                    AppLanguage.FR -> preset.labelFr
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 46.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectPreset(preset.phase, preset.minutes)
+                                        }
+                                        .testTag(preset.testTag),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isActive) CoralContainerDark else DarkSurfaceVariant,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isActive) CoralPrimary else DarkBorderSubtle
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (isActive) DarkTextPrimary else DarkTextMuted,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick +5m & Countdown/Stopwatch Mode Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onAdjustTimeSeconds(5 * 60)
+                                }
+                                .testTag("timer_add_5min_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, DarkBorderSubtle)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = null,
+                                    tint = SunlightGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isAr) "+5 د إضافية" else "+5 min",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkTextPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        val isStopwatchMode = timer.countMode == TimerCountMode.STOPWATCH
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    val nextMode = if (isStopwatchMode) {
+                                        TimerCountMode.COUNTDOWN
+                                    } else {
+                                        TimerCountMode.STOPWATCH
+                                    }
+                                    onSetCountMode(nextMode)
+                                }
+                                .testTag("timer_mode_toggle_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isStopwatchMode) CoralContainerDark else DarkSurfaceVariant,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isStopwatchMode) CoralPrimary else DarkBorderSubtle
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isStopwatchMode) Icons.Default.AvTimer else Icons.Default.Timer,
+                                    contentDescription = null,
+                                    tint = if (isStopwatchMode) CoralPrimary else DarkTextMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isStopwatchMode) {
+                                        if (isAr) "ساعة إيقاف" else "Stopwatch"
+                                    } else {
+                                        if (isAr) "عد تنازلي" else "Countdown"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = DarkTextPrimary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 2. Strict Mode ("الوضع الصارم") Toggle Card
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("timer_strict_mode_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (strictActive) CoralContainerDark else DarkSurfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (strictActive) CoralPrimary.copy(alpha = 0.65f) else DarkBorderSubtle
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(if (strictActive) CoralPrimary.copy(alpha = 0.2f) else DarkSurface)
+                                    .border(
+                                        1.dp,
+                                        if (strictActive) CoralPrimary else DarkBorderSubtle,
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Security,
+                                    contentDescription = null,
+                                    tint = if (strictActive) CoralPrimary else DarkTextMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when (lang) {
+                                        AppLanguage.AR -> "الوضع الصارم"
+                                        AppLanguage.EN -> "Strict Mode"
+                                        AppLanguage.FR -> "Mode strict"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkTextPrimary
+                                )
+                                Text(
+                                    text = when (lang) {
+                                        AppLanguage.AR -> "يمنع إيقاف الجلسة مؤقتاً ويحمي تركيزك"
+                                        AppLanguage.EN -> "Prevents pausing mid-session to protect focus"
+                                        AppLanguage.FR -> "Empêche la pause pendant la session"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DarkTextMuted
+                                )
+                            }
+                            Switch(
+                                checked = timer.strictMode,
+                                onCheckedChange = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleStrictMode()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = CoralPrimary,
+                                    uncheckedThumbColor = DarkTextMuted,
+                                    uncheckedTrackColor = DarkSurface
+                                ),
+                                modifier = Modifier.testTag("timer_strict_mode_switch")
+                            )
+                        }
+
+                        // Direct link to full Strict App Blocker setup
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    showSessionOptionsSheet = false
+                                    onOpenStrictBlockerSetup()
+                                }
+                                .testTag("timer_strict_mode_button"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = DarkSurface,
+                            border = BorderStroke(1.dp, DarkBorderSubtle)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = when (lang) {
+                                        AppLanguage.AR -> "إعدادات درع حظر التطبيقات"
+                                        AppLanguage.EN -> "Configure App Blocker Shield"
+                                        AppLanguage.FR -> "Configurer le bloqueur d'apps"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (settings.strictBlockerEnabled) ForestEmerald else DarkTextMuted,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (settings.strictBlockerEnabled) {
+                                        if (isAr) "مفعل" else "Active"
+                                    } else {
+                                        if (isAr) "تخصيص" else "Setup"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CoralPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3. Focus Sounds ("أصوات التركيز") Selector + Volume
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (soundActive) Icons.Default.GraphicEq else Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = if (soundActive) ForestEmerald else DarkTextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = when (lang) {
+                                    AppLanguage.AR -> "أصوات التركيز"
+                                    AppLanguage.EN -> "Focus Sounds"
+                                    AppLanguage.FR -> "Sons de concentration"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DarkTextPrimary
+                            )
+                        }
+                        if (soundActive) {
+                            Surface(
+                                shape = CircleShape,
+                                color = ForestContainerDark,
+                                border = BorderStroke(1.dp, ForestEmerald.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = settings.whiteNoise.label(s),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ForestEmerald,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("timer_white_noise_selector")
+                    ) {
+                        WhiteNoiseType.entries.forEach { noise ->
+                            val selected = settings.whiteNoise == noise
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSetWhiteNoise(noise)
+                                    }
+                                    .testTag("white_noise_option_${noise.name.lowercase()}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) CoralContainerDark else DarkSurfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) CoralPrimary else DarkBorderSubtle
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = noise.label(s),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = DarkTextPrimary
+                                    )
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = CoralPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (soundActive) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VolumeUp,
+                                contentDescription = null,
+                                tint = DarkTextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Slider(
+                                value = settings.whiteNoiseVolume,
+                                onValueChange = onSetWhiteNoiseVolume,
+                                modifier = Modifier.weight(1f),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = CoralPrimary,
+                                    activeTrackColor = CoralPrimary,
+                                    inactiveTrackColor = TrackCharcoal
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1226,86 +1645,6 @@ fun FocusTimerScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    // --- White Noise Ambient Sound Sheet ---
-    if (showSoundSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showSoundSheet = false },
-            containerColor = DarkSurface,
-            contentColor = DarkTextPrimary,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Text(
-                    text = if (isAr) "أصوات التركيز الخلفية" else "Focus White Noise",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = DarkTextPrimary
-                )
-
-                WhiteNoiseType.entries.forEach { noise ->
-                    val selected = settings.whiteNoise == noise
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onSetWhiteNoise(noise) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (selected) CoralContainerDark else DarkSurfaceVariant,
-                        border = BorderStroke(1.dp, if (selected) CoralPrimary else DarkBorderSubtle)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = noise.label(s),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = DarkTextPrimary
-                            )
-                            if (selected) {
-                                Icon(Icons.Default.Check, contentDescription = null, tint = CoralPrimary)
-                            }
-                        }
-                    }
-                }
-
-                if (settings.whiteNoise != WhiteNoiseType.NONE) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VolumeUp,
-                            contentDescription = null,
-                            tint = DarkTextMuted
-                        )
-                        Slider(
-                            value = settings.whiteNoiseVolume,
-                            onValueChange = onSetWhiteNoiseVolume,
-                            modifier = Modifier.weight(1f),
-                            colors = SliderDefaults.colors(
-                                thumbColor = CoralPrimary,
-                                activeTrackColor = CoralPrimary,
-                                inactiveTrackColor = TrackCharcoal
-                            )
-                        )
                     }
                 }
             }

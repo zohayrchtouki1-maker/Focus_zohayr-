@@ -46,6 +46,14 @@ val TabularBadgeStyle = TextStyle(
     fontFeatureSettings = "tnum"
 )
 
+val TabularStatStyle = TextStyle(
+    fontFamily = JetBrainsMonoFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 13.sp,
+    lineHeight = 18.sp,
+    fontFeatureSettings = "tnum"
+)
+
 val FocusTodoTypography = Typography(
     displayLarge = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,

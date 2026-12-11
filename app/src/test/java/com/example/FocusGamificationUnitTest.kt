@@ -115,4 +115,61 @@ class FocusGamificationUnitTest {
         assertEquals(42, merged.forestState.harvestedTomatoes)
         assertEquals(250, merged.forestState.sunlightPoints)
     }
+
+    @Test
+    fun levelsRoadmapAndAchievementsReflectRealPersistedStats() {
+        val today = DateUtils.todayEpochDay()
+        // 30 completed 25-minute sessions across 4 consecutive days
+        val records = (0 until 30).map { idx ->
+            val dayOffset = idx % 4
+            FocusRecord(
+                id = "r_$idx",
+                taskTitle = "Deep work $idx",
+                startedAtEpochMillis = DateUtils.millisFromEpochDay(today - dayOffset) + 1_000L,
+                durationMinutes = 25,
+                wasCompleted = true
+            )
+        }
+        val tasks = (0 until 16).map { idx ->
+            TaskItem(id = "task_$idx", title = "Task $idx", isCompleted = true)
+        }
+        val forestState = ForestState(harvestedTomatoes = 30)
+
+        val levelInfo = FocusGamification.computeUserLevel(30, AppLanguage.AR)
+        assertEquals(3, levelInfo.level)
+        assertEquals(4, levelInfo.nextLevelNumber)
+        assertEquals(20, levelInfo.remainingToNextLevel) // 50 - 30 = 20
+
+        val roadmap = FocusGamification.getLevelsRoadmap(30, AppLanguage.AR)
+        assertEquals(5, roadmap.size)
+        assertTrue(roadmap[0].isUnlocked && !roadmap[0].isCurrent)
+        assertTrue(roadmap[1].isUnlocked && !roadmap[1].isCurrent)
+        assertTrue(roadmap[2].isUnlocked && roadmap[2].isCurrent)
+        assertTrue(!roadmap[3].isUnlocked && !roadmap[3].isCurrent)
+        assertTrue(!roadmap[4].isUnlocked && !roadmap[4].isCurrent)
+
+        val achievements = FocusGamification.computeAchievements(
+            forestState = forestState,
+            focusRecords = records,
+            tasks = tasks,
+            language = AppLanguage.AR
+        )
+        val byId = achievements.associateBy { it.id }
+        assertTrue(byId["first_session"]!!.isUnlocked)
+        assertTrue(byId["streak_3"]!!.isUnlocked)
+        assertTrue(byId["sessions_10"]!!.isUnlocked)
+        assertTrue(byId["focus_10h"]!!.isUnlocked) // 30 * 25 = 750 mins > 600 mins
+        assertTrue(!byId["streak_7"]!!.isUnlocked) // best streak is 4
+        assertTrue(!byId["harvest_50"]!!.isUnlocked) // 30 < 50
+        assertTrue(byId["tasks_15"]!!.isUnlocked) // 16 >= 15
+
+        assertEquals(
+            "zohayr chtouki",
+            FocusGamification.resolveDisplayName("", "zohayr chtouki", AppLanguage.AR)
+        )
+        assertEquals(
+            "زهير",
+            FocusGamification.resolveDisplayName("زهير", "zohayr chtouki", AppLanguage.AR)
+        )
+    }
 }
