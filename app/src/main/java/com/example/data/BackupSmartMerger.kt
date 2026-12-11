@@ -71,6 +71,7 @@ object BackupSmartMerger {
         val hasForestProgress = state.forestState.plantedHistory.isNotEmpty() ||
             state.forestState.sunlightPoints > 0 ||
             state.forestState.currentGrowthMinutes > 0 ||
+            state.forestState.harvestedTomatoes > 0 ||
             state.forestState.unlockedSpecies.any { it != PlantSpecies.PINE }
         val hasModifiedSettings = !areSettingsDefaultUnmodified(state.settings)
 
@@ -316,6 +317,12 @@ object BackupSmartMerger {
             live.activeSpecies
         }
 
+        val mergedHarvested = maxOf(
+            live.harvestedTomatoes,
+            disk.harvestedTomatoes,
+            mergedSessions.count { it.wasCompleted }
+        )
+
         return ForestState(
             sunlightPoints = maxOf(live.sunlightPoints, disk.sunlightPoints),
             currentGrowthMinutes = maxOf(live.currentGrowthMinutes, disk.currentGrowthMinutes),
@@ -323,7 +330,8 @@ object BackupSmartMerger {
             unlockedSpecies = mergedSpecies,
             plantedHistory = mergedTrees,
             currentDailyStreak = mergedCurrentStreak,
-            bestDailyStreak = mergedBestStreak
+            bestDailyStreak = mergedBestStreak,
+            harvestedTomatoes = mergedHarvested
         )
     }
 

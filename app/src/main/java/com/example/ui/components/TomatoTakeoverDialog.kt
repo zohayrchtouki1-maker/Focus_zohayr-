@@ -117,10 +117,9 @@ fun TomatoTakeoverModal(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(16.dp),
             color = DarkSurface,
-            border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.55f)),
-            tonalElevation = 10.dp,
+            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.50f)),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)

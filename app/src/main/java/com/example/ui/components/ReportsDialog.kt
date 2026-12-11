@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,20 +24,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.PostAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -65,35 +61,46 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.CategoryDistributionItem
 import com.example.data.DateUtils
+import com.example.data.FocusGamification
 import com.example.i18n.Strings
-import com.example.i18n.formatDuration
 import com.example.model.AppLanguage
 import com.example.model.FocusRecord
 import com.example.model.ProjectItem
 import com.example.model.ReportPeriod
 import com.example.model.TaskItem
+import com.example.ui.theme.CoralContainerDark
 import com.example.ui.theme.CoralPrimary
+import com.example.ui.theme.CoralSecondary
 import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
 import com.example.ui.theme.DarkOutline
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.DarkTextMuted
 import com.example.ui.theme.DarkTextPrimary
 import com.example.ui.theme.DarkTextSecondary
+import com.example.ui.theme.ForestContainerDark
+import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.RoyalBlueChart
+import com.example.ui.theme.SunlightGold
+import com.example.ui.theme.TabularMetricStyle
+import com.example.ui.theme.TrackCharcoal
 import com.example.viewmodel.MainUiState
 import java.util.Calendar
 import java.util.TimeZone
 
-private enum class StatsTab { TASKS, POMODORO }
+private enum class StatsTab { POMODORO, TASKS }
 
-private fun formatMinutesHhMm(minutes: Int): String {
-    val safe = minutes.coerceAtLeast(0)
-    val h = safe / 60
-    val m = safe % 60
-    return "%02d:%02d".format(h, m)
-}
+private val CategoryPalette = listOf(
+    CoralPrimary,
+    CoralSecondary,
+    SunlightGold,
+    ForestEmerald,
+    RoyalBlueChart
+)
 
 @Composable
 fun ReportsDialog(
@@ -107,64 +114,70 @@ fun ReportsDialog(
         hour: Int,
         minute: Int,
         durationMinutes: Int
-    ) -> Unit
+    ) -> Unit,
+    isEmbeddedTab: Boolean = false
 ) {
-    BackHandler { onDismiss() }
+    if (!isEmbeddedTab) {
+        BackHandler { onDismiss() }
+    }
 
     val data = uiState.data
-    val isArabic = data.settings.language == AppLanguage.AR
+    val lang = data.settings.language
+    val isArabic = lang == AppLanguage.AR
     val today = remember { DateUtils.todayEpochDay() }
     var selectedTab by remember { mutableStateOf(StatsTab.POMODORO) }
-    var selectedPeriod by remember { mutableStateOf(ReportPeriod.TODAY) }
-    var chartPeriod by remember { mutableStateOf(ReportPeriod.TODAY) }
+    var selectedPeriod by remember { mutableStateOf(ReportPeriod.WEEK) }
     var showManualDialog by remember { mutableStateOf(false) }
 
-    // Summary calculations
-    val focusTodayMins = data.focusRecords
-        .filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) == today }
-        .sumOf { it.durationMinutes }
-    val focusWeekMins = data.focusRecords
-        .filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) >= today - 6 }
-        .sumOf { it.durationMinutes }
-    val totalFocusMins = data.focusRecords.sumOf { it.durationMinutes }
-
-    val completedToday = data.tasks.count {
-        it.isCompleted && it.completedAtEpochMillis != null &&
-            DateUtils.epochDayFromMillis(it.completedAtEpochMillis) == today
+    // Real gamification & streak metrics
+    val harvestedTomatoes = remember(data.forestState, data.focusRecords) {
+        FocusGamification.effectiveHarvestedTomatoes(data.forestState, data.focusRecords)
     }
-    val completedWeek = data.tasks.count {
-        it.isCompleted && it.completedAtEpochMillis != null &&
-            DateUtils.epochDayFromMillis(it.completedAtEpochMillis) >= today - 6
+    val (currentStreak, bestStreak) = remember(data.forestState, data.focusRecords) {
+        FocusGamification.effectiveStreaks(data.forestState, data.focusRecords)
     }
-    val totalCompleted = data.tasks.count { it.isCompleted }
+    val userLevel = remember(harvestedTomatoes, lang) {
+        FocusGamification.computeUserLevel(harvestedTomatoes, lang)
+    }
 
-    // Filter records for Donut Chart
-    val filteredRecords = remember(data.focusRecords, selectedPeriod, today) {
+    val periodRange = remember(selectedPeriod, today) {
         when (selectedPeriod) {
-            ReportPeriod.TODAY -> data.focusRecords.filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) == today }
-            ReportPeriod.WEEK -> data.focusRecords.filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) >= today - 6 }
-            ReportPeriod.MONTH -> data.focusRecords.filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) >= today - 29 }
-            ReportPeriod.ALL -> data.focusRecords
+            ReportPeriod.TODAY -> today to today
+            ReportPeriod.WEEK -> (today - 6L) to today
+            ReportPeriod.MONTH -> (today - 29L) to today
+            ReportPeriod.ALL -> 0L to today
         }
     }
 
-    data class ProjectSlice(val name: String, val color: Color, val minutes: Int)
-    val projectSlices = remember(filteredRecords, data.projects, s) {
-        val grouped = filteredRecords.groupBy { it.projectId }
-        grouped.map { (projId, recs) ->
-            val proj = data.projects.find { it.id == projId }
-            ProjectSlice(
-                name = proj?.name ?: s.noProject,
-                color = proj?.let { parseHexColor(it.colorHex) } ?: RoyalBlueChart,
-                minutes = recs.sumOf { it.durationMinutes }
-            )
-        }.sortedByDescending { it.minutes }
+    val filteredRecords = remember(data.focusRecords, periodRange) {
+        data.focusRecords.filter {
+            val d = DateUtils.epochDayFromMillis(it.startedAtEpochMillis)
+            d in periodRange.first..periodRange.second
+        }
     }
-    val totalSliceMins = projectSlices.sumOf { it.minutes }.coerceAtLeast(1)
 
-    // Last 7 days bar data
+    val periodComparison = remember(data.focusRecords, periodRange) {
+        FocusGamification.computePeriodComparison(data.focusRecords, periodRange.first, periodRange.second)
+    }
+
+    val periodFocusMinutes = filteredRecords.sumOf { it.durationMinutes }
+    val periodSessionsCount = filteredRecords.size
+    val periodDaysCount = (periodRange.second - periodRange.first + 1L).coerceAtLeast(1L)
+    val avgSessionsPerDay = periodSessionsCount.toFloat() / periodDaysCount.toFloat()
+
+    // Task stats for the Tasks tab
+    val completedTasksInPeriod = remember(data.tasks, periodRange) {
+        data.tasks.count {
+            it.isCompleted && it.completedAtEpochMillis != null &&
+                DateUtils.epochDayFromMillis(it.completedAtEpochMillis) in periodRange.first..periodRange.second
+        }
+    }
+    val totalActiveTasks = remember(data.tasks) { data.tasks.count { !it.isCompleted } }
+    val totalCompletedTasks = remember(data.tasks) { data.tasks.count { it.isCompleted } }
+
+    // Weekly 7-day bar chart data
     val last7Days = remember(today) { (6 downTo 0).map { today - it } }
-    val focusPerDay = remember(data.focusRecords, last7Days) {
+    val focusPerDay = remember(data.focusRecords, last7Days, isArabic) {
         last7Days.map { day ->
             val mins = data.focusRecords
                 .filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) == day }
@@ -172,7 +185,7 @@ fun ReportsDialog(
             DateUtils.formatShortDayLabel(day, isArabic) to mins
         }
     }
-    val tasksPerDay = remember(data.tasks, last7Days) {
+    val tasksPerDay = remember(data.tasks, last7Days, isArabic) {
         last7Days.map { day ->
             val count = data.tasks.count {
                 it.isCompleted && it.completedAtEpochMillis != null &&
@@ -182,397 +195,337 @@ fun ReportsDialog(
         }
     }
 
+    // Category distribution for selected period
+    val categoryDistribution = remember(filteredRecords, data.projects, lang) {
+        FocusGamification.computeCategoryDistribution(filteredRecords, data.projects, lang)
+    }
+
+    // Dynamic Tomato AI Insight
+    val aiInsightText = remember(data.focusRecords, data.projects, currentStreak, bestStreak, lang, uiState.userProfile.name) {
+        FocusGamification.generateDynamicAnalyticsInsight(
+            allRecords = data.focusRecords,
+            projects = data.projects,
+            currentStreak = currentStreak,
+            bestStreak = bestStreak,
+            language = lang,
+            userName = uiState.userProfile.name
+        )
+    }
+
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("analytics_screen"),
         color = DarkBackground
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .then(if (!isEmbeddedTab) Modifier.navigationBarsPadding() else Modifier)
         ) {
-            // Top bar: Right-aligned `>` + "الإحصائيات", left-aligned report/add-record icon
+            // --- Header: "إحصائيات التركيز" | Tomato Pill + Add Manual Record ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("close_reports_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = s.cancel,
-                        tint = DarkTextPrimary,
-                        modifier = Modifier.size(26.dp)
-                    )
+                if (!isEmbeddedTab) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("close_reports_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = s.cancel,
+                            tint = DarkTextPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
 
                 Text(
-                    text = s.reportsTitle,
-                    fontSize = 18.sp,
+                    text = when (lang) {
+                        AppLanguage.AR -> "إحصائيات التركيز"
+                        AppLanguage.EN -> "Focus Analytics"
+                        AppLanguage.FR -> "Statistiques"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = DarkTextPrimary,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+
+                TomatoCounterPill(count = harvestedTomatoes)
 
                 IconButton(
                     onClick = { showManualDialog = true },
                     modifier = Modifier
                         .size(40.dp)
+                        .clip(CircleShape)
+                        .background(DarkSurface)
                         .testTag("add_manual_record_button")
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.PostAdd,
                         contentDescription = s.addFocusRecord,
                         tint = DarkTextPrimary,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(20.dp)
                     )
-                }
-            }
-
-            // Sleek Matte Segmented Control (مهمة | بومودورو)
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = DarkSurface,
-                border = BorderStroke(1.dp, DarkOutline),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(
-                        StatsTab.POMODORO to (if (isArabic) "بومودورو" else "Pomodoro"),
-                        StatsTab.TASKS to (if (isArabic) "مهمة" else "Task")
-                    ).forEach { (tab, label) ->
-                        val active = selectedTab == tab
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (active) CoralPrimary else Color.Transparent,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedTab = tab }
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) Color.White else DarkTextSecondary,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
                 }
             }
 
             LazyColumn(
-                contentPadding = PaddingValues(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 4.dp,
+                    bottom = if (isEmbeddedTab) MatteDockBottomClearance + 24.dp else 28.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Top 3-column summary card (#E05246 numbers)
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = DarkSurface,
-                        border = BorderStroke(1.dp, DarkOutline),
-                        modifier = Modifier.fillMaxWidth()
+                // --- Segmented Controls: Period ("اليوم" | "هذا الأسبوع" | "الشهر") + Mode Toggle ---
+                item(key = "analytics_controls") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MatteSegmentedControl(
+                            options = listOf(
+                                ReportPeriod.TODAY to when (lang) {
+                                    AppLanguage.AR -> "اليوم"
+                                    AppLanguage.EN -> "Today"
+                                    AppLanguage.FR -> "Jour"
+                                },
+                                ReportPeriod.WEEK to when (lang) {
+                                    AppLanguage.AR -> "هذا الأسبوع"
+                                    AppLanguage.EN -> "This Week"
+                                    AppLanguage.FR -> "Semaine"
+                                },
+                                ReportPeriod.MONTH to when (lang) {
+                                    AppLanguage.AR -> "الشهر"
+                                    AppLanguage.EN -> "Month"
+                                    AppLanguage.FR -> "Mois"
+                                }
+                            ),
+                            selected = selectedPeriod,
+                            onSelect = { selectedPeriod = it },
+                            testTagPrefix = "analytics_period"
+                        )
+
+                        MatteSegmentedControl(
+                            options = listOf(
+                                StatsTab.POMODORO to (if (isArabic) "بومودورو" else "Pomodoro"),
+                                StatsTab.TASKS to (if (isArabic) "مهمة" else "Tasks")
+                            ),
+                            selected = selectedTab,
+                            onSelect = { selectedTab = it },
+                            activeColor = DarkSurfaceVariant,
+                            testTagPrefix = "analytics_mode"
+                        )
+                    }
+                }
+
+                // --- 2x2 Metrics Grid ---
+                item(key = "analytics_metrics_grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // 1. Focus Time (or Completed Tasks in Task tab)
+                            val delta = periodComparison.deltaPercent
+                            AnalyticsMetricCard(
+                                title = if (selectedTab == StatsTab.POMODORO) {
+                                    if (isArabic) "وقت التركيز" else "Focus Time"
+                                } else {
+                                    if (isArabic) "المهام المنجزة" else "Completed"
+                                },
+                                primaryValue = if (selectedTab == StatsTab.POMODORO) {
+                                    FocusGamification.formatDurationCompact(periodFocusMinutes, lang)
+                                } else {
+                                    completedTasksInPeriod.toString()
+                                },
+                                primaryColor = DarkTextPrimary,
+                                subtitle = if (selectedTab == StatsTab.POMODORO) {
+                                    when {
+                                        delta == null -> if (isArabic) "ابدأ أول جلسة" else "Start a session"
+                                        delta >= 0 -> if (isArabic) "+$delta% مقارنة بالسابق" else "+$delta% vs prev"
+                                        else -> if (isArabic) "$delta% مقارنة بالسابق" else "$delta% vs prev"
+                                    }
+                                } else {
+                                    if (isArabic) "$totalCompletedTasks إجمالي المكتملة" else "$totalCompletedTasks total done"
+                                },
+                                subtitleColor = if (selectedTab == StatsTab.POMODORO && delta != null) {
+                                    if (delta >= 0) ForestEmerald else CoralSecondary
+                                } else DarkTextMuted,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("metric_focus_time")
+                            )
+
+                            // 2. Focus Streak
+                            AnalyticsMetricCard(
+                                title = if (isArabic) "سلسلة التركيز" else "Focus Streak",
+                                primaryValue = if (isArabic) "$currentStreak أيام 🔥" else "$currentStreak days 🔥",
+                                primaryColor = SunlightGold,
+                                subtitle = if (isArabic) "أفضل سلسلة: $bestStreak أيام" else "Best streak: $bestStreak days",
+                                subtitleColor = DarkTextMuted,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("metric_focus_streak")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // 3. Completed Sessions (or Active Tasks)
+                            AnalyticsMetricCard(
+                                title = if (selectedTab == StatsTab.POMODORO) {
+                                    if (isArabic) "الجلسات المكتملة" else "Sessions"
+                                } else {
+                                    if (isArabic) "المهام المتبقية" else "Active Tasks"
+                                },
+                                primaryValue = if (selectedTab == StatsTab.POMODORO) {
+                                    periodSessionsCount.toString()
+                                } else {
+                                    totalActiveTasks.toString()
+                                },
+                                primaryColor = DarkTextPrimary,
+                                subtitle = if (selectedTab == StatsTab.POMODORO) {
+                                    val avgStr = String.format(java.util.Locale.US, "%.1f", avgSessionsPerDay)
+                                    if (isArabic) "متوسط $avgStr / يوم" else "Avg $avgStr / day"
+                                } else {
+                                    if (isArabic) "مهام بانتظار الإنجاز" else "Waiting to finish"
+                                },
+                                subtitleColor = DarkTextMuted,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("metric_sessions_count")
+                            )
+
+                            // 4. Harvested Tomatoes + Level Title
+                            AnalyticsMetricCard(
+                                title = if (isArabic) "طماطم محصودة" else "Harvested",
+                                primaryValue = "$harvestedTomatoes 🍅",
+                                primaryColor = CoralPrimary,
+                                subtitle = userLevel.badgeLabel,
+                                subtitleColor = ForestEmerald,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("metric_harvested_tomatoes")
+                            )
+                        }
+                    }
+                }
+
+                // --- Weekly Activity Bar Chart ---
+                item(key = "analytics_weekly_bars") {
+                    val barData = if (selectedTab == StatsTab.POMODORO) focusPerDay else tasksPerDay
+                    WeeklyActivityBarChartCard(
+                        title = if (selectedTab == StatsTab.POMODORO) {
+                            if (isArabic) "النشاط الأسبوعي" else "Weekly Activity"
+                        } else {
+                            if (isArabic) "إنجاز المهام (7 أيام)" else "Tasks Completed (7d)"
+                        },
+                        data = barData,
+                        isMinutes = selectedTab == StatsTab.POMODORO,
+                        language = lang
+                    )
+                }
+
+                // --- Focus Categories Distribution ("توزيع مجالات التركيز") ---
+                item(key = "analytics_category_distribution") {
+                    CategoryDistributionCard(
+                        items = categoryDistribution,
+                        language = lang
+                    )
+                }
+
+                // --- Preserved Hourly Timeline Heatmap ("سجلات بومودورو") ---
+                if (selectedTab == StatsTab.POMODORO) {
+                    item(key = "analytics_pomodoro_records") {
+                        PomodoroRecordsHourlyGridCard(
+                            records = data.focusRecords,
+                            todayEpochDay = today,
+                            isArabic = isArabic,
+                            onAddRecord = { showManualDialog = true }
+                        )
+                    }
+
+                    // --- Preserved Monthly Goal Calendar ("هدف التركيز اليومي") ---
+                    item(key = "analytics_goal_calendar") {
+                        DailyFocusGoalCalendarCard(
+                            records = data.focusRecords,
+                            todayEpochDay = today,
+                            dailyGoalMinutes = (data.settings.pomodoroMinutes * 4).coerceAtLeast(60),
+                            isArabic = isArabic
+                        )
+                    }
+                }
+
+                // --- Tomato AI Insight Card ("تحليل طماطم AI") ---
+                item(key = "analytics_ai_insight") {
+                    MatteCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("analytics_ai_insight_card"),
+                        containerColor = DarkSurface,
+                        borderColor = CoralPrimary.copy(alpha = 0.35f),
+                        cornerRadius = 16.dp,
+                        contentPadding = PaddingValues(16.dp)
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 16.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            if (selectedTab == StatsTab.POMODORO) {
-                                ThreeColStatItem(
-                                    value = formatMinutesHhMm(focusTodayMins),
-                                    label = s.focusToday,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ThreeColStatItem(
-                                    value = formatMinutesHhMm(focusWeekMins),
-                                    label = s.focusThisWeek,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ThreeColStatItem(
-                                    value = formatMinutesHhMm(totalFocusMins),
-                                    label = s.totalFocusTime,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            } else {
-                                ThreeColStatItem(
-                                    value = completedToday.toString(),
-                                    label = s.completedToday,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ThreeColStatItem(
-                                    value = completedWeek.toString(),
-                                    label = s.completedThisWeek,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ThreeColStatItem(
-                                    value = totalCompleted.toString(),
-                                    label = s.totalCompleted,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // "سجلات بومودورو" hourly timeline grid with #3B7BF6 blocks
-                item {
-                    PomodoroRecordsHourlyGridCard(
-                        records = data.focusRecords,
-                        todayEpochDay = today,
-                        isArabic = isArabic,
-                        onAddRecord = { showManualDialog = true }
-                    )
-                }
-
-                // "هدف التركيز اليومي" monthly calendar with #E05246 progress ring
-                item {
-                    DailyFocusGoalCalendarCard(
-                        records = data.focusRecords,
-                        todayEpochDay = today,
-                        dailyGoalMinutes = (data.settings.pomodoroMinutes * 4).coerceAtLeast(60),
-                        isArabic = isArabic
-                    )
-                }
-
-                // Bar chart card with 4-segment pill switcher (يومي | أسبوعي | شهري | سنوي inside #25252B) and #3B7BF6 vertical bars
-                item {
-                    val activeBars = if (selectedTab == StatsTab.POMODORO) focusPerDay else tasksPerDay
-                    val activeTitle = if (selectedTab == StatsTab.POMODORO) s.focusTrend7Days else s.tasksTrend7Days
-                    val totalBarSum = activeBars.sumOf { it.second }
-                    val avgBarVal = if (activeBars.isNotEmpty()) totalBarSum / activeBars.size else 0
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = DarkSurface,
-                        border = BorderStroke(1.dp, DarkOutline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = activeTitle,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DarkTextPrimary
-                            )
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (isArabic) {
-                                        "الإجمالي: ${if (selectedTab == StatsTab.POMODORO) formatDuration(totalBarSum, s) else totalBarSum}"
-                                    } else {
-                                        "Total: $totalBarSum"
-                                    },
-                                    fontSize = 11.sp,
-                                    color = DarkTextSecondary
-                                )
-                                Text(
-                                    text = if (isArabic) {
-                                        "المعدل: ${if (selectedTab == StatsTab.POMODORO) formatDuration(avgBarVal, s) else avgBarVal}"
-                                    } else {
-                                        "Avg: $avgBarVal"
-                                    },
-                                    fontSize = 11.sp,
-                                    color = DarkTextSecondary
-                                )
-                            }
-
-                            // 4-segment pill switcher (يومي | أسبوعي | شهري | سنوي inside #25252B)
-                            FourSegmentPillSwitcher(
-                                selectedPeriod = chartPeriod,
-                                s = s,
-                                onSelect = { chartPeriod = it }
-                            )
-
-                            // #3B7BF6 vertical bars
-                            val maxVal = (activeBars.maxOfOrNull { it.second } ?: 1).coerceAtLeast(1)
-                            Canvas(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(130.dp)
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(CoralContainerDark),
+                                contentAlignment = Alignment.Center
                             ) {
-                                val count = activeBars.size.coerceAtLeast(1)
-                                val slotW = size.width / count
-                                val barW = slotW * 0.44f
-                                activeBars.forEachIndexed { idx, (_, value) ->
-                                    val ratio = value.toFloat() / maxVal.toFloat()
-                                    val h = (size.height - 12.dp.toPx()) * ratio
-                                    val x = idx * slotW + (slotW - barW) / 2f
-                                    val y = size.height - h
-                                    drawRoundRect(
-                                        color = if (value > 0) RoyalBlueChart else DarkSurfaceVariant,
-                                        topLeft = Offset(x, if (value > 0) y else size.height - 4.dp.toPx()),
-                                        size = Size(barW, if (value > 0) h else 4.dp.toPx()),
-                                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                                    )
-                                }
+                                SmallFlatTomatoMascot(size = 30.dp)
                             }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                activeBars.forEach { (dayLabel, value) ->
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = value.toString(),
-                                            fontSize = 10.sp,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            color = if (value > 0) RoyalBlueChart else DarkTextSecondary,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = dayLabel,
-                                            fontSize = 10.sp,
-                                            color = DarkTextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when (lang) {
+                                        AppLanguage.AR -> "تحليل طماطم AI"
+                                        AppLanguage.EN -> "Tomato AI Insight"
+                                        AppLanguage.FR -> "Analyse Tomate IA"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DarkTextPrimary
+                                )
+                                Text(
+                                    text = when (lang) {
+                                        AppLanguage.AR -> "ملخص ذكي مبني على أدائك الفعلي"
+                                        AppLanguage.EN -> "Smart summary from your real data"
+                                        AppLanguage.FR -> "Résumé basé sur vos données"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DarkTextSecondary
+                                )
                             }
                         }
-                    }
-                }
 
-                // Project Time Distribution Card
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = DarkSurface,
-                        border = BorderStroke(1.dp, DarkOutline),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Text(
-                                text = s.projectDistribution,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DarkTextPrimary
-                            )
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                            FourSegmentPillSwitcher(
-                                selectedPeriod = selectedPeriod,
-                                s = s,
-                                onSelect = { selectedPeriod = it }
-                            )
-
-                            if (projectSlices.isEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 24.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = s.noFocusRecordsYet,
-                                        fontSize = 13.sp,
-                                        color = DarkTextSecondary
-                                    )
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.size(124.dp)
-                                    ) {
-                                        Canvas(modifier = Modifier.fillMaxSize()) {
-                                            val stroke = 20.dp.toPx()
-                                            val d = size.minDimension - stroke
-                                            val tl = Offset((size.width - d) / 2f, (size.height - d) / 2f)
-                                            var startAngle = -90f
-                                            projectSlices.forEach { slice ->
-                                                val sweep = 360f * (slice.minutes.toFloat() / totalSliceMins.toFloat())
-                                                drawArc(
-                                                    color = slice.color,
-                                                    startAngle = startAngle,
-                                                    sweepAngle = sweep.coerceAtLeast(2f),
-                                                    useCenter = false,
-                                                    topLeft = tl,
-                                                    size = Size(d, d),
-                                                    style = Stroke(width = stroke, cap = StrokeCap.Butt)
-                                                )
-                                                startAngle += sweep
-                                            }
-                                        }
-                                        Text(
-                                            text = formatDuration(filteredRecords.sumOf { it.durationMinutes }, s),
-                                            fontSize = 13.sp,
-                                            fontFamily = JetBrainsMonoFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            color = DarkTextPrimary
-                                        )
-                                    }
-
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        projectSlices.forEach { slice ->
-                                            val pct = (slice.minutes * 100) / totalSliceMins
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(9.dp)
-                                                        .clip(CircleShape)
-                                                        .background(slice.color)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = slice.name,
-                                                    fontSize = 12.sp,
-                                                    color = DarkTextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                                Text(
-                                                    text = "${formatDuration(slice.minutes, s)} ($pct%)",
-                                                    fontSize = 11.sp,
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    color = DarkTextSecondary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        Text(
+                            text = aiInsightText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = DarkTextMuted,
+                            lineHeight = 21.sp
+                        )
                     }
                 }
             }
@@ -594,104 +547,274 @@ fun ReportsDialog(
 }
 
 @Composable
-private fun StatsTabItem(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit,
+private fun AnalyticsMetricCard(
+    title: String,
+    primaryValue: String,
+    primaryColor: Color,
+    subtitle: String,
+    subtitleColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .clickable(onClick = onClick)
-            .padding(top = 10.dp)
+    MatteCard(
+        modifier = modifier,
+        containerColor = DarkSurface,
+        borderColor = DarkBorderSubtle,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp)
     ) {
         Text(
-            text = label,
-            fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) CoralPrimary else DarkTextSecondary,
-            modifier = Modifier.padding(bottom = 10.dp)
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = DarkTextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(2.dp)
-                .background(if (selected) CoralPrimary else Color.Transparent)
-        )
-    }
-}
-
-@Composable
-private fun ThreeColStatItem(
-    value: String,
-    label: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.padding(horizontal = 4.dp)
-    ) {
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = value,
-            fontSize = 20.sp,
-            fontFamily = JetBrainsMonoFontFamily,
-            fontWeight = FontWeight.Bold,
-            color = CoralPrimary,
-            maxLines = 1
+            text = primaryValue,
+            style = TabularMetricStyle,
+            color = primaryColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = label,
-            fontSize = 11.sp,
-            color = DarkTextSecondary,
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = subtitleColor,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 @Composable
-private fun FourSegmentPillSwitcher(
-    selectedPeriod: ReportPeriod,
-    s: Strings,
-    onSelect: (ReportPeriod) -> Unit
+private fun WeeklyActivityBarChartCard(
+    title: String,
+    data: List<Pair<String, Int>>,
+    isMinutes: Boolean,
+    language: AppLanguage
 ) {
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = DarkSurfaceVariant,
-        modifier = Modifier.fillMaxWidth()
+    val maxVal = data.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
+    val peakIndex = remember(data) {
+        val max = data.maxOfOrNull { it.second } ?: 0
+        if (max <= 0) -1 else data.indexOfLast { it.second == max }
+    }
+
+    MatteCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("weekly_activity_chart_card"),
+        containerColor = DarkSurface,
+        borderColor = DarkBorderSubtle,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(16.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = DarkTextPrimary
+            )
+            if (peakIndex >= 0) {
+                val peakValue = data[peakIndex].second
+                val badgeText = if (isMinutes) {
+                    FocusGamification.formatDurationCompact(peakValue, language)
+                } else {
+                    "$peakValue"
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = CoralContainerDark,
+                    border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "${data[peakIndex].first} • $badgeText",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = CoralPrimary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                .height(148.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom
         ) {
-            listOf(
-                ReportPeriod.TODAY to s.periodToday,
-                ReportPeriod.WEEK to s.periodWeek,
-                ReportPeriod.MONTH to s.periodMonth,
-                ReportPeriod.ALL to s.periodAll
-            ).forEach { (period, label) ->
-                val active = selectedPeriod == period
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (active) CoralPrimary else Color.Transparent,
+            data.forEachIndexed { idx, (dayLabel, value) ->
+                val isPeak = idx == peakIndex && value > 0
+                val barFraction = if (value > 0) (value.toFloat() / maxVal.toFloat()).coerceIn(0.10f, 1f) else 0.05f
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onSelect(period) }
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom
                 ) {
+                    if (isPeak) {
+                        val tip = if (isMinutes) {
+                            FocusGamification.formatDurationCompact(value, language)
+                        } else {
+                            value.toString()
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.5f))
+                        ) {
+                            Text(
+                                text = tip,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DarkTextPrimary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(5.dp))
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.68f)
+                                .fillMaxHeight(barFraction)
+                                .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 4.dp, bottomEnd = 4.dp))
+                                .background(
+                                    when {
+                                        isPeak -> CoralPrimary
+                                        value > 0 -> Color(0xFF2B2F3D)
+                                        else -> TrackCharcoal
+                                    }
+                                )
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
                     Text(
-                        text = label,
-                        fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) Color.White else DarkTextSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 6.dp)
+                        text = dayLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isPeak) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isPeak) DarkTextPrimary else DarkTextSecondary,
+                        maxLines = 1
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryDistributionCard(
+    items: List<CategoryDistributionItem>,
+    language: AppLanguage
+) {
+    val isArabic = language == AppLanguage.AR
+    MatteCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("category_distribution_card"),
+        containerColor = DarkSurface,
+        borderColor = DarkBorderSubtle,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(16.dp)
+    ) {
+        Text(
+            text = when (language) {
+                AppLanguage.AR -> "توزيع مجالات التركيز"
+                AppLanguage.EN -> "Focus Categories"
+                AppLanguage.FR -> "Répartition par domaine"
+            },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = DarkTextPrimary
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (items.isEmpty()) {
+            Text(
+                text = if (isArabic) "لا توجد جلسات مسجلة في هذه الفترة بعد." else "No focus sessions logged in this period yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = DarkTextSecondary
+            )
+        } else {
+            // Segmented horizontal matte bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .clip(CircleShape)
+                    .background(TrackCharcoal),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                items.forEach { item ->
+                    val barColor = CategoryPalette[item.colorIndex % CategoryPalette.size]
+                    Box(
+                        modifier = Modifier
+                            .weight(item.minutes.coerceAtLeast(1).toFloat())
+                            .fillMaxHeight()
+                            .background(barColor)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items.forEach { item ->
+                    val dotColor = CategoryPalette[item.colorIndex % CategoryPalette.size]
+                    val durationText = FocusGamification.formatDurationCompact(item.minutes, language)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = item.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = DarkTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${item.percentage}% • $durationText",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = DarkTextMuted
+                        )
+                    }
                 }
             }
         }
@@ -706,41 +829,40 @@ private fun PomodoroRecordsHourlyGridCard(
     onAddRecord: () -> Unit
 ) {
     val days = remember(todayEpochDay) { (6 downTo 0).map { todayEpochDay - it } }
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = DarkSurface,
-        border = BorderStroke(1.dp, DarkOutline),
-        modifier = Modifier.fillMaxWidth()
+    MatteCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = DarkSurface,
+        borderColor = DarkBorderSubtle,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+            Text(
+                text = if (isArabic) "سجلات بومودورو" else "Pomodoro Records",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = DarkTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = onAddRecord,
+                modifier = Modifier.size(32.dp)
             ) {
-                Text(
-                    text = if (isArabic) "سجلات بومودورو" else "Pomodoro Records",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DarkTextPrimary,
-                    modifier = Modifier.weight(1f)
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = null,
+                    tint = DarkTextMuted,
+                    modifier = Modifier.size(18.dp)
                 )
-                IconButton(
-                    onClick = onAddRecord,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        tint = DarkTextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
+        }
 
-            // Hourly heatmap rows for the last 7 days with #3B7BF6 blocks
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             days.forEach { day ->
                 val dayRecords = records.filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) == day }
                 val dayLabel = DateUtils.formatShortDayLabel(day, isArabic)
@@ -761,8 +883,8 @@ private fun PomodoroRecordsHourlyGridCard(
                         modifier = Modifier
                             .weight(1f)
                             .height(10.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(DarkSurfaceVariant)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(TrackCharcoal)
                     ) {
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             dayRecords.forEach { rec ->
@@ -773,10 +895,10 @@ private fun PomodoroRecordsHourlyGridCard(
                                 val x = size.width * startFraction.coerceIn(0f, 0.96f)
                                 val w = (size.width * widthFraction).coerceAtMost(size.width - x)
                                 drawRoundRect(
-                                    color = RoyalBlueChart,
+                                    color = CoralPrimary,
                                     topLeft = Offset(x, 0f),
                                     size = Size(w, size.height),
-                                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                                    cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
                                 )
                             }
                         }
@@ -784,7 +906,6 @@ private fun PomodoroRecordsHourlyGridCard(
                 }
             }
 
-            // Hour axis labels (06:00 .. 24:00)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -834,112 +955,108 @@ private fun DailyFocusGoalCalendarCard(
         listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[month]
     }
 
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = DarkSurface,
-        border = BorderStroke(1.dp, DarkOutline),
-        modifier = Modifier.fillMaxWidth()
+    MatteCard(
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = DarkSurface,
+        borderColor = DarkBorderSubtle,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = if (isArabic) "هدف التركيز اليومي" else "Daily Focus Goal",
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = DarkTextPrimary
             )
+            Text(
+                text = "$monthName $year",
+                style = MaterialTheme.typography.labelMedium,
+                color = DarkTextMuted
+            )
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        Spacer(modifier = Modifier.height(12.dp))
+
+        val dayHeaders = if (isArabic) {
+            listOf("إث", "ثل", "أر", "خم", "جم", "سب", "أح")
+        } else {
+            listOf("M", "T", "W", "T", "F", "S", "S")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            dayHeaders.forEach { h ->
                 Text(
-                    text = "$monthName $year",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = DarkTextSecondary
+                    text = h,
+                    fontSize = 11.sp,
+                    color = DarkTextSecondary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f)
                 )
             }
+        }
 
-            // Weekday headers
-            val dayHeaders = if (isArabic) {
-                listOf("إث", "ثل", "أر", "خم", "جم", "سب", "أح")
-            } else {
-                listOf("M", "T", "W", "T", "F", "S", "S")
-            }
+        Spacer(modifier = Modifier.height(6.dp))
+
+        val daysList = (1..daysInMonth).toList()
+        daysList.chunked(7).forEach { weekChunk ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                dayHeaders.forEach { h ->
-                    Text(
-                        text = h,
-                        fontSize = 11.sp,
-                        color = DarkTextSecondary,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
+                for (slot in 0 until 7) {
+                    val dayNum = weekChunk.getOrNull(slot)
+                    if (dayNum != null) {
+                        val epochDay = monthStartEpochDay + (dayNum - 1)
+                        val isToday = epochDay == todayEpochDay
+                        val minsForDay = records
+                            .filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) == epochDay }
+                            .sumOf { it.durationMinutes }
+                        val progress = (minsForDay.toFloat() / dailyGoalMinutes.toFloat()).coerceIn(0f, 1f)
 
-            // Calendar days grid with #E05246 progress ring
-            val daysList = (1..daysInMonth).toList()
-            daysList.chunked(7).forEach { weekChunk ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    for (slot in 0 until 7) {
-                        val dayNum = weekChunk.getOrNull(slot)
-                        if (dayNum != null) {
-                            val epochDay = monthStartEpochDay + (dayNum - 1)
-                            val isToday = epochDay == todayEpochDay
-                            val minsForDay = records
-                                .filter { DateUtils.epochDayFromMillis(it.startedAtEpochMillis) == epochDay }
-                                .sumOf { it.durationMinutes }
-                            val progress = (minsForDay.toFloat() / dailyGoalMinutes.toFloat()).coerceIn(0f, 1f)
-
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 4.dp)
-                                    .size(32.dp)
-                            ) {
-                                Canvas(modifier = Modifier.size(28.dp)) {
-                                    drawCircle(
-                                        color = DarkSurfaceVariant,
-                                        style = Stroke(width = 2.dp.toPx())
-                                    )
-                                    if (progress > 0f) {
-                                        drawArc(
-                                            color = CoralPrimary,
-                                            startAngle = -90f,
-                                            sweepAngle = 360f * progress,
-                                            useCenter = false,
-                                            style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
-                                        )
-                                    }
-                                    if (isToday) {
-                                        drawCircle(
-                                            color = CoralPrimary,
-                                            radius = size.minDimension / 2.3f
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = dayNum.toString(),
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isToday) Color.White else DarkTextPrimary
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 4.dp)
+                                .size(32.dp)
+                        ) {
+                            Canvas(modifier = Modifier.size(28.dp)) {
+                                drawCircle(
+                                    color = TrackCharcoal,
+                                    style = Stroke(width = 2.dp.toPx())
                                 )
+                                if (progress > 0f) {
+                                    drawArc(
+                                        color = if (progress >= 1f) ForestEmerald else CoralPrimary,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * progress,
+                                        useCenter = false,
+                                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                                    )
+                                }
+                                if (isToday) {
+                                    drawCircle(
+                                        color = CoralPrimary,
+                                        radius = size.minDimension / 2.35f
+                                    )
+                                }
                             }
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
+                            Text(
+                                text = dayNum.toString(),
+                                fontSize = 11.sp,
+                                fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isToday) Color.White else DarkTextPrimary
+                            )
                         }
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -965,65 +1082,94 @@ private fun ManualFocusRecordDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(s.addFocusRecord) },
+        containerColor = DarkSurface,
+        titleContentColor = DarkTextPrimary,
+        textContentColor = DarkTextMuted,
+        shape = RoundedCornerShape(16.dp),
+        title = { Text(s.addFocusRecord, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(s.selectTaskToFocus, style = MaterialTheme.typography.labelMedium)
+                Text(s.selectTaskToFocus, style = MaterialTheme.typography.labelMedium, color = DarkTextMuted)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selectedTaskId == null) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selectedTaskId == null) CoralContainerDark else DarkSurfaceVariant,
+                        border = BorderStroke(1.dp, if (selectedTaskId == null) CoralPrimary else DarkBorderSubtle),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { selectedTaskId = null }
                     ) {
-                        Text(s.freeFocus, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(8.dp))
+                        Text(
+                            s.freeFocus,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DarkTextPrimary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
                     }
                     tasks.take(5).forEach { t ->
                         val active = selectedTaskId == t.id
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (active) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) CoralContainerDark else DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, if (active) CoralPrimary else DarkBorderSubtle),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable {
                                     selectedTaskId = t.id
                                     selectedProjectId = t.projectId
                                 }
                         ) {
-                            Text(t.title, style = MaterialTheme.typography.labelSmall, maxLines = 1, modifier = Modifier.padding(8.dp))
+                            Text(
+                                t.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DarkTextPrimary,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
                         }
                     }
                 }
 
-                // Day
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(today to s.today, today - 1 to (if (s.today == "اليوم") "أمس" else "Yesterday")).forEach { (d, lbl) ->
+                        val active = selectedDay == d
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (selectedDay == d) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) CoralContainerDark else DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, if (active) CoralPrimary else DarkBorderSubtle),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { selectedDay = d }
                         ) {
-                            Text(lbl, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
+                            Text(
+                                lbl,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DarkTextPrimary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
 
-                // Start Hour chips
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Schedule, null, modifier = Modifier.size(16.dp))
-                    Text(s.startTime, style = MaterialTheme.typography.labelSmall)
+                    Icon(Icons.Default.Schedule, null, tint = DarkTextMuted, modifier = Modifier.size(16.dp))
+                    Text(s.startTime, style = MaterialTheme.typography.labelSmall, color = DarkTextMuted)
                     listOf(9, 13, 17, 20).forEach { hr ->
+                        val active = startHour == hr
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (startHour == hr) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (active) CoralContainerDark else DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, if (active) CoralPrimary else DarkBorderSubtle),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { startHour = hr }
                         ) {
-                            Text("$hr:00", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            Text(
+                                "$hr:00",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = DarkTextPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
                         }
                     }
                 }
@@ -1033,6 +1179,7 @@ private fun ManualFocusRecordDialog(
                     onValueChange = { durationText = it.filter { ch -> ch.isDigit() } },
                     label = { Text(s.durationMinutes) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1043,7 +1190,7 @@ private fun ManualFocusRecordDialog(
                     val mins = (durationText.toIntOrNull() ?: 25).coerceIn(1, 300)
                     onSave(selectedTaskId, selectedProjectId, selectedDay, startHour, 0, mins)
                 },
-                shape = CircleShape,
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = CoralPrimary,
                     contentColor = Color.White
@@ -1053,7 +1200,7 @@ private fun ManualFocusRecordDialog(
         dismissButton = {
             Button(
                 onClick = onDismiss,
-                shape = CircleShape,
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = DarkSurfaceVariant,
                     contentColor = DarkTextPrimary

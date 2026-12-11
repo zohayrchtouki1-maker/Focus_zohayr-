@@ -37,10 +37,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -138,14 +140,17 @@ import com.example.ai.TomatoPendingActionStatus
 import com.example.mascot.LivingTomatoEngine
 import com.example.mascot.TomatoState
 import com.example.model.AppLanguage
+import com.example.ui.theme.CoralContainerDark
 import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
 import com.example.ui.theme.DarkIconMuted
 import com.example.ui.theme.DarkOutline
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceVariant
 import com.example.ui.theme.DarkTextPrimary
 import com.example.ui.theme.DarkTextSecondary
+import com.example.ui.theme.ForestContainerDark
 import com.example.ui.theme.ForestEmerald
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
@@ -155,7 +160,7 @@ import java.util.TimeZone
 
 private val ProBg = DarkBackground
 private val ProCard = DarkSurface
-private val ProCardBorder = DarkOutline
+private val ProCardBorder = DarkBorderSubtle
 
 @Composable
 fun SmilingTomatoMascotIcon(
@@ -306,9 +311,13 @@ fun TomatoAiDialog(
     overdueTasksCount: Int = 0,
     onClearChat: () -> Unit,
     onOpenMascotDebug: () -> Unit = {},
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isEmbeddedTab: Boolean = false
 ) {
-    BackHandler(onBack = onDismiss)
+    if (!isEmbeddedTab) {
+        BackHandler(onBack = onDismiss)
+    }
+    val isImeOpen = WindowInsets.isImeVisible
 
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -466,39 +475,37 @@ fun TomatoAiDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .then(if (!isEmbeddedTab) Modifier.navigationBarsPadding() else Modifier)
                 .imePadding()
         ) {
-            // Modern Compact Top Bar
+            // Modern Compact Matte Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(ProBg)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .testTag("tomato_ai_close_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = if (isArabic) "إغلاق" else "Close",
-                        tint = DarkTextPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                if (!isEmbeddedTab) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("tomato_ai_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = if (isArabic) "إغلاق" else "Close",
+                            tint = DarkTextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
                 }
 
-                Spacer(Modifier.width(6.dp))
+                SmallFlatTomatoMascot(size = 34.dp)
 
-                LivingTomatoEngine(
-                    state = if (isLoading) TomatoState.THINKING_AI else mascotState,
-                    size = 34.dp
-                )
-
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -636,11 +643,26 @@ fun TomatoAiDialog(
                     }
                 }
 
+                // Quick Clear / New Chat button
+                IconButton(
+                    onClick = onClearChat,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("tomato_ai_clear_chat_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteSweep,
+                        contentDescription = if (isArabic) "محادثة جديدة" else "New Chat",
+                        tint = DarkIconMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
                 // Neat Overflow Menu: New Chat / Saved Memory Rules / Settings
                 Box {
                     IconButton(
                         onClick = { overflowMenuExpanded = true },
-                        modifier = Modifier.size(38.dp)
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
@@ -946,12 +968,15 @@ fun TomatoAiDialog(
                     }
                 }
 
-                // Floating Bottom Input Dock
+                // Floating Bottom Input Dock (clears FloatingBottomNavDock when IME is closed)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(ProBg)
-                        .padding(top = 4.dp, bottom = 10.dp)
+                        .padding(
+                            top = 4.dp,
+                            bottom = if (isEmbeddedTab && !isImeOpen) MatteDockBottomClearance else 10.dp
+                        )
                 ) {
                     // Horizontally Scrollable Smart Quick Chips
                     val utcHour = remember {
@@ -1054,12 +1079,12 @@ fun TomatoAiDialog(
 
                     // Rounded Floating Input Container
                     Surface(
-                        shape = RoundedCornerShape(24.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = ProCard,
                         border = BorderStroke(1.dp, if (isRecordingAudio) CoralPrimary else ProCardBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 14.dp)
                     ) {
                         Row(
                             modifier = Modifier
@@ -1224,6 +1249,7 @@ fun TomatoAiDialog(
     if (showMemoryDialog) {
         AlertDialog(
             onDismissRequest = { showMemoryDialog = false },
+            shape = RoundedCornerShape(16.dp),
             containerColor = ProCard,
             title = {
                 Text(
@@ -1371,7 +1397,7 @@ private fun TomatoMessageBubble(
 ) {
     val alignment = if (message.isUser) Alignment.End else Alignment.Start
     val bubbleBg = when {
-        message.isUser -> Color(0xFF2B1616)
+        message.isUser -> CoralContainerDark
         message.isError -> Color(0xFF2B1618)
         else -> ProCard
     }
@@ -1387,10 +1413,10 @@ private fun TomatoMessageBubble(
     ) {
         Surface(
             shape = RoundedCornerShape(
-                topStart = 18.dp,
-                topEnd = 18.dp,
-                bottomStart = if (message.isUser) 18.dp else 4.dp,
-                bottomEnd = if (message.isUser) 4.dp else 18.dp
+                topStart = 16.dp,
+                topEnd = 16.dp,
+                bottomStart = if (message.isUser) 16.dp else 4.dp,
+                bottomEnd = if (message.isUser) 4.dp else 16.dp
             ),
             color = bubbleBg,
             border = BorderStroke(1.dp, borderColor),

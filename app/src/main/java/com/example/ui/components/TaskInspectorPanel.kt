@@ -87,6 +87,8 @@ import com.example.model.TaskPriority
 import com.example.ui.theme.CatTasksInboxBlue
 import com.example.ui.theme.CatTomorrowOrange
 import com.example.ui.theme.CoralPrimary
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
 import com.example.ui.theme.DarkIconMuted
 import com.example.ui.theme.DarkOutline
 import com.example.ui.theme.DarkSurface
@@ -132,7 +134,7 @@ fun TaskInspectorPanel(
     val primaryTextColor = DarkTextPrimary
     val secondaryTextColor = DarkTextSecondary
     val cardBgColor = DarkSurface
-    val cardBorderColor = DarkOutline
+    val cardBorderColor = DarkBorderSubtle
     val iconMutedColor = DarkIconMuted
 
     val currentProject = projects.find { it.id == task.projectId }
@@ -145,7 +147,7 @@ fun TaskInspectorPanel(
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.background)
+            .background(DarkBackground)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -1027,7 +1029,15 @@ fun TaskInspectorPanel(
         val currentDur = task.customPomodoroMinutes ?: defaultPomodoroMinutes
         AlertDialog(
             onDismissRequest = { showPomodoroDialog = false },
-            title = { Text(s.pomodoroProgress) },
+            containerColor = DarkSurface,
+            shape = RoundedCornerShape(16.dp),
+            title = {
+                Text(
+                    text = s.pomodoroProgress,
+                    color = DarkTextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     StepperControl(
@@ -1065,7 +1075,7 @@ fun TaskInspectorPanel(
             },
             confirmButton = {
                 TextButton(onClick = { showPomodoroDialog = false }) {
-                    Text(s.save, color = CoralPrimary)
+                    Text(s.save, color = CoralPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         )

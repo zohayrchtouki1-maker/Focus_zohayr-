@@ -103,6 +103,11 @@ import com.example.ui.theme.DarkTextSecondary
 import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.PriorityMediumColor
 import com.example.ui.theme.ProjectColorPalette
+import com.example.data.FocusGamification
+import com.example.ui.theme.DarkBorderSubtle
+import com.example.ui.theme.DarkTextMuted
+import com.example.ui.theme.SunlightGold
+import com.example.ui.theme.TrackCharcoal
 import com.example.viewmodel.MainUiState
 import com.example.viewmodel.NavDestination
 
@@ -225,67 +230,32 @@ fun SidebarPanel(
                 )
             }
 
+            val harvestedTomatoes = remember(data.forestState, data.focusRecords) {
+                FocusGamification.effectiveHarvestedTomatoes(data.forestState, data.focusRecords)
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(
-                    onClick = onOpenTomatoAi,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("nav_tomato_ai_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(width = 23.dp, height = 18.dp)
-                            .border(1.4.dp, topIconTint, RoundedCornerShape(5.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "AI",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = topIconTint,
-                            lineHeight = 10.sp
-                        )
-                    }
-                }
-                Box {
-                    IconButton(
-                        onClick = onOpenReports,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("nav_reports_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.BarChart,
-                            contentDescription = s.reports,
-                            tint = topIconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    WhatsAppUnreadBadge(
-                        count = badges.reportsUnread,
-                        minSize = 17.dp,
-                        fontSize = 9.sp,
-                        testTag = "badge_reports",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = (-1).dp, y = 1.dp)
-                    )
-                }
+                TomatoCounterPill(
+                    count = harvestedTomatoes,
+                    onClick = onOpenReports
+                )
                 Box {
                     IconButton(
                         onClick = onOpenForest,
                         modifier = Modifier
                             .size(40.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurface)
+                            .border(1.dp, DarkBorderSubtle, CircleShape)
                             .testTag("nav_forest_button")
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Park,
                             contentDescription = s.forest,
-                            tint = topIconTint,
-                            modifier = Modifier.size(22.dp)
+                            tint = ForestEmerald,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     WhatsAppUnreadBadge(
@@ -298,32 +268,9 @@ fun SidebarPanel(
                             .offset(x = (-1).dp, y = 1.dp)
                     )
                 }
-                Box {
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("nav_settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = s.settings,
-                            tint = topIconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    WhatsAppUnreadBadge(
-                        count = badges.settingsBackupUnread,
-                        minSize = 17.dp,
-                        fontSize = 9.sp,
-                        testTag = "badge_settings_backup",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = (-1).dp, y = 1.dp)
-                    )
-                }
             }
         }
+        // Spacer below header
 
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -361,7 +308,7 @@ fun SidebarPanel(
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = DarkSurface,
-                border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, DarkBorderSubtle),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 10.dp)
@@ -370,14 +317,11 @@ fun SidebarPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    LivingTomatoCanvas(
-                        state = TomatoState.PEEK_EDGE,
-                        size = 46.dp
-                    )
+                    SmallFlatTomatoMascot(size = 38.dp)
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -394,7 +338,7 @@ fun SidebarPanel(
                             text = greetingSub,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
-                            color = secondaryTextColor,
+                            color = DarkTextMuted,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -410,6 +354,96 @@ fun SidebarPanel(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+            }
+        }
+
+        // Real-Time Daily Progress Bar Card ("إنجاز اليوم")
+        val dailyProgress = remember(data.tasks, data.focusRecords, today) {
+            FocusGamification.computeDailyProgress(data.tasks, data.focusRecords, today)
+        }
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = DarkSurface,
+            border = BorderStroke(1.dp, DarkBorderSubtle),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 12.dp)
+                .clickable { onSelectDestination(NavDestination.SmartList(SmartListType.TODAY)) }
+                .testTag("daily_progress_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when (data.settings.language) {
+                            AppLanguage.AR -> "إنجاز اليوم"
+                            AppLanguage.EN -> "Today's Progress"
+                            AppLanguage.FR -> "Progrès du jour"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryTextColor
+                    )
+                    Text(
+                        text = "${dailyProgress.percentage}%",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (dailyProgress.percentage >= 100) ForestEmerald else CoralPrimary
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(CircleShape)
+                        .background(TrackCharcoal)
+                ) {
+                    val fillFraction = (dailyProgress.percentage / 100f).coerceIn(0f, 1f)
+                    if (fillFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(fillFraction.coerceAtLeast(0.03f))
+                                .height(7.dp)
+                                .clip(CircleShape)
+                                .background(if (dailyProgress.percentage >= 100) ForestEmerald else CoralPrimary)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when (data.settings.language) {
+                            AppLanguage.AR -> "${dailyProgress.completedToday} / ${dailyProgress.totalToday} مهام مكتملة"
+                            AppLanguage.EN -> "${dailyProgress.completedToday}/${dailyProgress.totalToday} tasks done"
+                            AppLanguage.FR -> "${dailyProgress.completedToday}/${dailyProgress.totalToday} tâches"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkTextMuted
+                    )
+                    Text(
+                        text = when (data.settings.language) {
+                            AppLanguage.AR -> "+${dailyProgress.earnedTomatoesToday} طماطم اليوم 🍅"
+                            AppLanguage.EN -> "+${dailyProgress.earnedTomatoesToday} tomatoes today 🍅"
+                            AppLanguage.FR -> "+${dailyProgress.earnedTomatoesToday} tomates 🍅"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = SunlightGold
+                    )
                 }
             }
         }
@@ -784,7 +818,7 @@ fun SidebarPanel(
             }
         }
 
-        Spacer(modifier = Modifier.height(96.dp))
+        Spacer(modifier = Modifier.height(MatteDockBottomClearance + 24.dp))
     }
 
     // Dialogs
@@ -1029,23 +1063,32 @@ private fun SimpleNameDialog(
     var text by remember { mutableStateOf(initialValue) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        containerColor = DarkSurface,
+        shape = RoundedCornerShape(16.dp),
+        title = {
+            Text(
+                text = title,
+                color = DarkTextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it },
                 label = { Text(label) },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             )
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(text) }, enabled = text.isNotBlank()) {
-                Text(s.save)
+                Text(s.save, color = CoralPrimary, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancel) }
+            TextButton(onClick = onDismiss) { Text(s.cancel, color = DarkTextSecondary) }
         }
     )
 }
@@ -1065,7 +1108,11 @@ private fun ProjectEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (existing == null) s.newProject else s.edit) },
+        containerColor = DarkSurface,
+        titleContentColor = DarkTextPrimary,
+        textContentColor = DarkTextMuted,
+        shape = RoundedCornerShape(16.dp),
+        title = { Text(if (existing == null) s.newProject else s.edit, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -1073,9 +1120,10 @@ private fun ProjectEditorDialog(
                     onValueChange = { name = it },
                     label = { Text(s.projectName) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(s.selectColor, style = MaterialTheme.typography.labelMedium)
+                Text(s.selectColor, style = MaterialTheme.typography.labelMedium, color = DarkTextMuted)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1090,7 +1138,7 @@ private fun ProjectEditorDialog(
                                 .background(color)
                                 .border(
                                     width = if (isChosen) 2.5.dp else 0.dp,
-                                    color = if (isChosen) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    color = if (isChosen) DarkTextPrimary else Color.Transparent,
                                     shape = CircleShape
                                 )
                                 .clickable { selectedColor = hex },
@@ -1103,37 +1151,41 @@ private fun ProjectEditorDialog(
                     }
                 }
                 if (folders.isNotEmpty()) {
-                    Text(s.selectFolder, style = MaterialTheme.typography.labelMedium)
+                    Text(s.selectFolder, style = MaterialTheme.typography.labelMedium, color = DarkTextMuted)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val noneSelected = selectedFolderId == null
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (noneSelected) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (noneSelected) CoralPrimary.copy(alpha = 0.16f) else DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, if (noneSelected) CoralPrimary else DarkBorderSubtle),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { selectedFolderId = null }
                         ) {
                             Text(
                                 text = s.noFolder,
                                 style = MaterialTheme.typography.labelMedium,
+                                color = DarkTextPrimary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                         folders.forEach { folder ->
                             val isSel = selectedFolderId == folder.id
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSel) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSel) CoralPrimary.copy(alpha = 0.16f) else DarkSurfaceVariant,
+                                border = BorderStroke(1.dp, if (isSel) CoralPrimary else DarkBorderSubtle),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { selectedFolderId = folder.id }
                             ) {
                                 Text(
                                     text = folder.name,
                                     style = MaterialTheme.typography.labelMedium,
+                                    color = DarkTextPrimary,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
@@ -1147,11 +1199,11 @@ private fun ProjectEditorDialog(
                 onClick = { onConfirm(name, selectedColor, selectedFolderId) },
                 enabled = name.isNotBlank()
             ) {
-                Text(s.save)
+                Text(s.save, color = CoralPrimary, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancel) }
+            TextButton(onClick = onDismiss) { Text(s.cancel, color = DarkTextMuted) }
         }
     )
 }
@@ -1168,7 +1220,11 @@ private fun TagEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(s.newTag) },
+        containerColor = DarkSurface,
+        titleContentColor = DarkTextPrimary,
+        textContentColor = DarkTextMuted,
+        shape = RoundedCornerShape(16.dp),
+        title = { Text(s.newTag, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -1177,9 +1233,10 @@ private fun TagEditorDialog(
                     label = { Text(s.tagName) },
                     prefix = { Text("#") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text(s.selectColor, style = MaterialTheme.typography.labelMedium)
+                Text(s.selectColor, style = MaterialTheme.typography.labelMedium, color = DarkTextMuted)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1194,7 +1251,7 @@ private fun TagEditorDialog(
                                 .background(color)
                                 .border(
                                     width = if (isChosen) 2.5.dp else 0.dp,
-                                    color = if (isChosen) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    color = if (isChosen) DarkTextPrimary else Color.Transparent,
                                     shape = CircleShape
                                 )
                                 .clickable { selectedColor = hex },
@@ -1210,11 +1267,11 @@ private fun TagEditorDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(name, selectedColor) }, enabled = name.isNotBlank()) {
-                Text(s.save)
+                Text(s.save, color = CoralPrimary, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancel) }
+            TextButton(onClick = onDismiss) { Text(s.cancel, color = DarkTextMuted) }
         }
     )
 }

@@ -120,6 +120,11 @@ import com.example.ui.theme.DarkTextSecondary
 import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.PriorityLowColor
+import com.example.data.FocusGamification
+import com.example.ui.theme.DarkBorderSubtle
+import com.example.ui.theme.DarkTextMuted
+import com.example.ui.theme.SunlightGold
+import com.example.ui.theme.TrackCharcoal
 import com.example.viewmodel.MainUiState
 import com.example.viewmodel.NavDestination
 
@@ -324,6 +329,17 @@ fun MainTaskWorkspace(
                 modifier = Modifier.weight(1f)
             )
 
+            val harvestedTomatoes = remember(uiState.data.forestState, uiState.data.focusRecords) {
+                FocusGamification.effectiveHarvestedTomatoes(uiState.data.forestState, uiState.data.focusRecords)
+            }
+
+            TomatoCounterPill(
+                count = harvestedTomatoes,
+                onClick = onOpenReports
+            )
+
+            Spacer(modifier = Modifier.width(4.dp))
+
             Box {
                 IconButton(
                     onClick = { sortMenuOpen = true },
@@ -401,11 +417,95 @@ fun MainTaskWorkspace(
         }
 
         // Scrollable Workspace Content
+        val dailyProgress = remember(uiState.data.tasks, uiState.data.focusRecords, today) {
+            FocusGamification.computeDailyProgress(uiState.data.tasks, uiState.data.focusRecords, today)
+        }
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 110.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = MatteDockBottomClearance + 72.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item(key = "workspace_daily_progress") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cardBgColor,
+                    border = BorderStroke(1.dp, cardBorderColor),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = when (language) {
+                                    AppLanguage.AR -> "إنجاز اليوم"
+                                    AppLanguage.EN -> "Today's Progress"
+                                    AppLanguage.FR -> "Progrès du jour"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryTextColor
+                            )
+                            Text(
+                                text = "${dailyProgress.percentage}%",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (dailyProgress.percentage >= 100) ForestEmerald else CoralPrimary
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(TrackCharcoal)
+                        ) {
+                            val frac = (dailyProgress.percentage / 100f).coerceIn(0f, 1f)
+                            if (frac > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(frac.coerceAtLeast(0.03f))
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(if (dailyProgress.percentage >= 100) ForestEmerald else CoralPrimary)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = when (language) {
+                                    AppLanguage.AR -> "${dailyProgress.completedToday} / ${dailyProgress.totalToday} مهام مكتملة"
+                                    AppLanguage.EN -> "${dailyProgress.completedToday}/${dailyProgress.totalToday} tasks done"
+                                    AppLanguage.FR -> "${dailyProgress.completedToday}/${dailyProgress.totalToday} tâches"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DarkTextMuted
+                            )
+                            Text(
+                                text = when (language) {
+                                    AppLanguage.AR -> "+${dailyProgress.earnedTomatoesToday} طماطم اليوم 🍅"
+                                    AppLanguage.EN -> "+${dailyProgress.earnedTomatoesToday} tomatoes today 🍅"
+                                    AppLanguage.FR -> "+${dailyProgress.earnedTomatoesToday} tomates 🍅"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SunlightGold
+                            )
+                        }
+                    }
+                }
+            }
             // Top Summary Card (#1C1C21, 12dp radius): 4-column horizontal metric bar (right to left)
             // الوقت المقدر (00:00), مهام غير مكتملة (0), الوقت المستغرق (00:00), المهام المكتملة (0)
             // with numbers in #E05246 20sp Bold
@@ -926,7 +1026,7 @@ fun MainTaskWorkspace(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .align(Alignment.BottomStart)
-            .padding(start = 18.dp, bottom = 92.dp)
+            .padding(start = 18.dp, bottom = MatteDockBottomClearance + 10.dp)
     ) {
         AnimatedVisibility(visible = showFabSpeedDial) {
             Column(

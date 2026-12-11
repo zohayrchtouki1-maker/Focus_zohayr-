@@ -69,6 +69,9 @@ import com.example.notifications.SystemPermissionsHelper
 import com.example.notifications.UnreadBadgeTracker
 import com.example.notifications.UnreadBadgesState
 import com.example.notifications.UnreadSection
+import com.example.data.BackupSmartMerger
+import com.example.data.FocusGamification
+import com.example.ui.components.MainNavTab
 import com.example.ui.components.TaskFilterUtils
 import com.example.ui.components.formatSecondsMmSs
 import kotlinx.coroutines.CancellationException
@@ -110,9 +113,16 @@ data class TimerUiState(
     val cycleCount: Int = 0
 )
 
+data class TimerTickState(
+    val remainingSeconds: Int = 25 * 60,
+    val stopwatchSeconds: Int = 0,
+    val totalPhaseSeconds: Int = 25 * 60
+)
+
 data class MainUiState(
     val isLoaded: Boolean = false,
     val data: AppBackupState = SeedData.createInitialState(),
+    val activeTab: MainNavTab = MainNavTab.TIMER,
     val destination: NavDestination = NavDestination.SmartList(SmartListType.INBOX),
     val sortOption: TaskSortOption = TaskSortOption.PRIORITY,
     val showCompletedAccordion: Boolean = false,
@@ -170,6 +180,18 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    private val _timerTick = MutableStateFlow(TimerTickState())
+    val timerTick: StateFlow<TimerTickState> = _timerTick.asStateFlow()
+
+    private fun syncTimerTickFromUiState() {
+        val t = _uiState.value.timer
+        _timerTick.value = TimerTickState(
+            remainingSeconds = t.remainingSeconds,
+            stopwatchSeconds = t.stopwatchSeconds,
+            totalPhaseSeconds = t.totalPhaseSeconds
+        )
+    }
 
     private var timerJob: Job? = null
     private var cloudPushJob: Job? = null
@@ -247,10 +269,27 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 TomatoAiService.getSavedModel(appContext)
             }
 
+            val reconciledLoaded = run {
+                val (curStreak, bestStreak) = FocusGamification.effectiveStreaks(loaded.forestState, loaded.focusRecords)
+                val harvested = FocusGamification.effectiveHarvestedTomatoes(loaded.forestState, loaded.focusRecords)
+                if (curStreak != loaded.forestState.currentDailyStreak ||
+                    bestStreak != loaded.forestState.bestDailyStreak ||
+                    harvested != loaded.forestState.harvestedTomatoes
+                ) {
+                    loaded.copy(
+                        forestState = loaded.forestState.copy(
+                            currentDailyStreak = curStreak,
+                            bestDailyStreak = bestStreak,
+                            harvestedTomatoes = harvested
+                        )
+                    )
+                } else loaded
+            }
+
             _uiState.update {
                 it.copy(
                     isLoaded = true,
-                    data = loaded,
+                    data = reconciledLoaded,
                     timer = restoredTimer,
                     systemPermissions = permSnapshot,
                     strictBlockerPermissions = blockerPerms,
@@ -262,8 +301,9 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     pendingAutoRestorePrompt = pendingRestore
                 )
             }
+            syncTimerTickFromUiState()
             syncStrictBlockerTimerState()
-            checkAndRecordOverdueTasks(loaded.tasks)
+            checkAndRecordOverdueTasks(reconciledLoaded.tasks)
 
             // Re-verify and schedule all upcoming task reminder alarms on app startup
             FocusNotificationManager.syncAllTaskReminders(
@@ -312,7 +352,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
             StrictAppBlockerManager.blockedEvents.collect {
                 _uiState.update { state ->
                     state.copy(
-                        showFullScreenTimer = true,
+                        activeTab = MainNavTab.TIMER,
+                        showFullScreenTimer = false,
                         statusBannerMessage = StrictAppBlockerManager.STRICT_BLOCK_MESSAGE_AR
                     )
                 }
@@ -627,9 +668,42 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun selectMainTab(tab: MainNavTab) {
+        when (tab) {
+            MainNavTab.TIMER -> UnreadBadgeTracker.clearSection(appContext, UnreadSection.POMODORO)
+            MainNavTab.ANALYTICS -> UnreadBadgeTracker.clearSection(appContext, UnreadSection.REPORTS)
+            MainNavTab.SETTINGS -> {
+                refreshSystemPermissions()
+                UnreadBadgeTracker.clearSection(appContext, UnreadSection.SETTINGS_BACKUP)
+            }
+            MainNavTab.TOMATO_AI -> {
+                val currentKey = TomatoAiService.getSavedApiKey(appContext)
+                val currentModel = TomatoAiService.getSavedModel(appContext)
+                _uiState.update {
+                    it.copy(
+                        tomatoAiApiKey = currentKey,
+                        tomatoAiSelectedModel = currentModel
+                    )
+                }
+            }
+            MainNavTab.TASKS -> Unit
+        }
+        _uiState.update {
+            it.copy(
+                activeTab = tab,
+                showFullScreenTimer = false,
+                showReports = false,
+                showSettings = false,
+                showTomatoAi = false,
+                selectedTaskId = if (tab == MainNavTab.TASKS) it.selectedTaskId else null
+            )
+        }
+    }
+
     fun selectDestination(dest: NavDestination) {
         _uiState.update {
             it.copy(
+                activeTab = MainNavTab.TASKS,
                 destination = dest,
                 selectedTaskId = null,
                 showHomeScreenOnCompact = false
@@ -639,7 +713,13 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setShowHomeScreenOnCompact(show: Boolean) {
-        _uiState.update { it.copy(showHomeScreenOnCompact = show, selectedTaskId = null) }
+        _uiState.update {
+            it.copy(
+                activeTab = MainNavTab.TASKS,
+                showHomeScreenOnCompact = show,
+                selectedTaskId = null
+            )
+        }
         if (!show) {
             clearUnreadTasksForDestination(_uiState.value.destination)
         }
@@ -669,16 +749,26 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setShowFullScreenTimer(show: Boolean) {
         if (show) {
-            UnreadBadgeTracker.clearSection(appContext, UnreadSection.POMODORO)
+            selectMainTab(MainNavTab.TIMER)
+        } else {
+            if (_uiState.value.activeTab == MainNavTab.TIMER) {
+                selectMainTab(MainNavTab.TASKS)
+            } else {
+                _uiState.update { it.copy(showFullScreenTimer = false) }
+            }
         }
-        _uiState.update { it.copy(showFullScreenTimer = show) }
     }
 
     fun setShowReports(show: Boolean) {
         if (show) {
-            UnreadBadgeTracker.clearSection(appContext, UnreadSection.REPORTS)
+            selectMainTab(MainNavTab.ANALYTICS)
+        } else {
+            if (_uiState.value.activeTab == MainNavTab.ANALYTICS) {
+                selectMainTab(MainNavTab.TASKS)
+            } else {
+                _uiState.update { it.copy(showReports = false) }
+            }
         }
-        _uiState.update { it.copy(showReports = show) }
     }
 
     fun setShowForest(show: Boolean) {
@@ -690,10 +780,14 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setShowSettings(show: Boolean) {
         if (show) {
-            refreshSystemPermissions()
-            UnreadBadgeTracker.clearSection(appContext, UnreadSection.SETTINGS_BACKUP)
+            selectMainTab(MainNavTab.SETTINGS)
+        } else {
+            if (_uiState.value.activeTab == MainNavTab.SETTINGS) {
+                selectMainTab(MainNavTab.TASKS)
+            } else {
+                _uiState.update { it.copy(showSettings = false) }
+            }
         }
-        _uiState.update { it.copy(showSettings = show) }
     }
 
     fun setShowBackgroundPermissionsModal(show: Boolean) {
@@ -712,7 +806,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     fun notifyStrictBlockTriggered() {
         _uiState.update {
             it.copy(
-                showFullScreenTimer = true,
+                activeTab = MainNavTab.TIMER,
+                showFullScreenTimer = false,
                 statusBannerMessage = StrictAppBlockerManager.STRICT_BLOCK_MESSAGE_AR
             )
         }
@@ -1110,7 +1205,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
         _uiState.update { state ->
             state.copy(
-                showFullScreenTimer = openFullScreen,
+                activeTab = if (openFullScreen) MainNavTab.TIMER else state.activeTab,
+                showFullScreenTimer = false,
                 timer = state.timer.copy(
                     activeTaskId = taskId,
                     phase = TimerPhase.FOCUS,
@@ -1125,6 +1221,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         syncRunningTimerNotificationsAndAlarms()
         startTimerTicker()
@@ -1148,6 +1245,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 )
             }
+            syncTimerTickFromUiState()
             saveCurrentTimerToStorage()
         }
     }
@@ -1155,12 +1253,17 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     fun startOrResumeTimer() {
         requestNativePermissionsIfMissing()
         val now = System.currentTimeMillis()
+        val tick = _timerTick.value
         _uiState.update { state ->
             val t = state.timer
-            val endTime = now + t.remainingSeconds * 1000L
-            val swStart = now - t.stopwatchSeconds * 1000L
+            val effectiveRem = if (t.hasStarted) tick.remainingSeconds else t.remainingSeconds
+            val effectiveSw = if (t.hasStarted) tick.stopwatchSeconds else t.stopwatchSeconds
+            val endTime = now + effectiveRem * 1000L
+            val swStart = now - effectiveSw * 1000L
             state.copy(
                 timer = t.copy(
+                    remainingSeconds = effectiveRem,
+                    stopwatchSeconds = effectiveSw,
                     isRunning = true,
                     hasStarted = true,
                     strictMode = t.strictMode || state.data.settings.strictBlockerEnabled,
@@ -1169,6 +1272,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         syncRunningTimerNotificationsAndAlarms()
         startTimerTicker()
@@ -1181,15 +1285,19 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         }
         reconcileRunningTimerWithTimestamp()
         timerJob?.cancel()
+        val tick = _timerTick.value
         _uiState.update {
             it.copy(
                 timer = it.timer.copy(
+                    remainingSeconds = tick.remainingSeconds,
+                    stopwatchSeconds = tick.stopwatchSeconds,
                     isRunning = false,
                     timerEndTimeEpochMillis = null,
                     stopwatchStartTimeEpochMillis = null
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         FocusNotificationManager.cancelExactTimerCompletionAlarm(appContext)
         updateOngoingNotificationTick()
@@ -1206,11 +1314,12 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         FocusNotificationManager.cancelOngoingTimerNotification(appContext)
         FocusNotificationManager.cancelExactTimerCompletionAlarm(appContext)
 
+        val currentSwSecs = maxOf(timer.stopwatchSeconds, _timerTick.value.stopwatchSeconds)
         if (timer.countMode == TimerCountMode.STOPWATCH &&
             timer.phase == TimerPhase.FOCUS &&
-            timer.stopwatchSeconds >= 60
+            currentSwSecs >= 60
         ) {
-            val mins = (timer.stopwatchSeconds / 60).coerceAtLeast(1)
+            val mins = (currentSwSecs / 60).coerceAtLeast(1)
             recordCompletedFocusSession(
                 taskId = timer.activeTaskId,
                 durationMinutes = mins,
@@ -1235,6 +1344,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         syncWhiteNoise()
         tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
@@ -1256,6 +1366,79 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
         }
+    }
+
+    fun selectTimerPreset(phase: TimerPhase, minutes: Int) {
+        val timer = _uiState.value.timer
+        if (timer.strictMode && timer.isRunning && timer.phase == TimerPhase.FOCUS) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "🔒 لا يمكن تغيير الجلسة أثناء الوضع الصارم!")
+            }
+            return
+        }
+        timerJob?.cancel()
+        FocusNotificationManager.cancelOngoingTimerNotification(appContext)
+        FocusNotificationManager.cancelExactTimerCompletionAlarm(appContext)
+
+        val secs = minutes.coerceIn(1, 180) * 60
+        _uiState.update {
+            it.copy(
+                timer = it.timer.copy(
+                    phase = phase,
+                    countMode = TimerCountMode.COUNTDOWN,
+                    isRunning = false,
+                    hasStarted = false,
+                    totalPhaseSeconds = secs,
+                    remainingSeconds = secs,
+                    stopwatchSeconds = 0,
+                    timerEndTimeEpochMillis = null,
+                    stopwatchStartTimeEpochMillis = null
+                )
+            )
+        }
+        syncTimerTickFromUiState()
+        saveCurrentTimerToStorage()
+        syncWhiteNoise()
+        tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
+    }
+
+    fun skipCurrentPhase() {
+        val timer = _uiState.value.timer
+        if (timer.phase != TimerPhase.FOCUS) {
+            skipBreak()
+            return
+        }
+        if (timer.strictMode && timer.isRunning) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "🔒 لا يمكن تخطي الجلسة أثناء الوضع الصارم!")
+            }
+            return
+        }
+        val settings = _uiState.value.data.settings
+        timerJob?.cancel()
+        FocusNotificationManager.cancelOngoingTimerNotification(appContext)
+        FocusNotificationManager.cancelExactTimerCompletionAlarm(appContext)
+
+        val breakSecs = settings.shortBreakMinutes.coerceAtLeast(1) * 60
+        _uiState.update {
+            it.copy(
+                timer = it.timer.copy(
+                    phase = TimerPhase.SHORT_BREAK,
+                    countMode = TimerCountMode.COUNTDOWN,
+                    isRunning = false,
+                    hasStarted = false,
+                    totalPhaseSeconds = breakSecs,
+                    remainingSeconds = breakSecs,
+                    stopwatchSeconds = 0,
+                    timerEndTimeEpochMillis = null,
+                    stopwatchStartTimeEpochMillis = null
+                )
+            )
+        }
+        syncTimerTickFromUiState()
+        saveCurrentTimerToStorage()
+        syncWhiteNoise()
+        tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
     }
 
     fun skipBreak() {
@@ -1282,6 +1465,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         if (autoStart) {
             syncRunningTimerNotificationsAndAlarms()
@@ -1314,6 +1498,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         syncWhiteNoise()
         tomatoController.setBaseLoopState(TomatoState.IDLE_BREATHE)
@@ -1353,16 +1538,17 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
     private fun updateOngoingNotificationTick() {
         val state = _uiState.value
         val t = state.timer
+        val tick = _timerTick.value
         if (!t.isRunning && !t.hasStarted) return
         val displaySecs = if (t.countMode == TimerCountMode.STOPWATCH && t.phase == TimerPhase.FOCUS) {
-            t.stopwatchSeconds
+            tick.stopwatchSeconds
         } else {
-            t.remainingSeconds
+            tick.remainingSeconds
         }
         val elapsedSecs = if (t.countMode == TimerCountMode.STOPWATCH && t.phase == TimerPhase.FOCUS) {
-            t.stopwatchSeconds
+            tick.stopwatchSeconds
         } else {
-            (t.totalPhaseSeconds - t.remainingSeconds).coerceAtLeast(0)
+            (tick.totalPhaseSeconds - tick.remainingSeconds).coerceAtLeast(0)
         }
         val today = DateUtils.todayEpochDay()
         val todayCompletedPomodoros = state.data.focusRecords.count {
@@ -1391,19 +1577,23 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         if (t.countMode == TimerCountMode.STOPWATCH && t.phase == TimerPhase.FOCUS) {
             val start = t.stopwatchStartTimeEpochMillis ?: now
             val elapsed = max(0, ((now - start) / 1000L).toInt())
-            _uiState.update {
-                it.copy(timer = it.timer.copy(stopwatchSeconds = elapsed))
-            }
+            _timerTick.value = TimerTickState(
+                remainingSeconds = t.remainingSeconds,
+                stopwatchSeconds = elapsed,
+                totalPhaseSeconds = t.totalPhaseSeconds
+            )
             updateOngoingNotificationTick()
         } else {
-            val end = t.timerEndTimeEpochMillis ?: (now + t.remainingSeconds * 1000L)
+            val end = t.timerEndTimeEpochMillis ?: (now + _timerTick.value.remainingSeconds * 1000L)
             val rem = max(0, ceil((end - now) / 1000.0).toInt())
             if (rem <= 0) {
                 onCountdownPhaseCompleted()
             } else {
-                _uiState.update {
-                    it.copy(timer = it.timer.copy(remainingSeconds = rem))
-                }
+                _timerTick.value = TimerTickState(
+                    remainingSeconds = rem,
+                    stopwatchSeconds = t.stopwatchSeconds,
+                    totalPhaseSeconds = t.totalPhaseSeconds
+                )
                 updateOngoingNotificationTick()
             }
         }
@@ -1506,6 +1696,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     )
                 }
+                syncTimerTickFromUiState()
                 saveCurrentTimerToStorage()
                 if (autoNext) {
                     syncRunningTimerNotificationsAndAlarms()
@@ -1532,6 +1723,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                         )
                     )
                 }
+                syncTimerTickFromUiState()
                 saveCurrentTimerToStorage()
                 if (autoStartBreak) {
                     syncRunningTimerNotificationsAndAlarms()
@@ -1566,6 +1758,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                     )
                 )
             }
+            syncTimerTickFromUiState()
             saveCurrentTimerToStorage()
             if (autoNext) {
                 syncRunningTimerNotificationsAndAlarms()
@@ -1620,15 +1813,25 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 ) + data.forestState.plantedHistory
             } else data.forestState.plantedHistory
 
+            val updatedRecords = listOf(record) + data.focusRecords
+            val (computedCurrentStreak, computedBestStreak) = BackupSmartMerger.computeDailyStreaks(updatedRecords)
+            val nextHarvested = maxOf(
+                data.forestState.harvestedTomatoes + 1,
+                updatedRecords.count { it.wasCompleted && it.durationMinutes >= 1 }
+            )
+
             val updatedForest = data.forestState.copy(
                 sunlightPoints = data.forestState.sunlightPoints + earnedPoints,
                 currentGrowthMinutes = totalGrowth % 120,
-                plantedHistory = newTrees
+                plantedHistory = newTrees,
+                currentDailyStreak = computedCurrentStreak,
+                bestDailyStreak = maxOf(data.forestState.bestDailyStreak, computedBestStreak, computedCurrentStreak),
+                harvestedTomatoes = nextHarvested
             )
 
             data.copy(
                 tasks = updatedTasks,
-                focusRecords = listOf(record) + data.focusRecords,
+                focusRecords = updatedRecords,
                 forestState = updatedForest
             )
         }
@@ -1672,13 +1875,23 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             } else data.tasks
 
+            val updatedRecords = (listOf(record) + data.focusRecords).sortedByDescending { it.startedAtEpochMillis }
+            val (computedCurrentStreak, computedBestStreak) = BackupSmartMerger.computeDailyStreaks(updatedRecords)
+            val nextHarvested = maxOf(
+                data.forestState.harvestedTomatoes + 1,
+                updatedRecords.count { it.wasCompleted && it.durationMinutes >= 1 }
+            )
+
             val updatedForest = data.forestState.copy(
-                sunlightPoints = data.forestState.sunlightPoints + (mins * 10)
+                sunlightPoints = data.forestState.sunlightPoints + (mins * 10),
+                currentDailyStreak = computedCurrentStreak,
+                bestDailyStreak = maxOf(data.forestState.bestDailyStreak, computedBestStreak, computedCurrentStreak),
+                harvestedTomatoes = nextHarvested
             )
 
             data.copy(
                 tasks = updatedTasks,
-                focusRecords = (listOf(record) + data.focusRecords).sortedByDescending { it.startedAtEpochMillis },
+                focusRecords = updatedRecords,
                 forestState = updatedForest
             )
         }
@@ -2010,17 +2223,13 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setShowTomatoAi(show: Boolean) {
         if (show) {
-            val currentKey = TomatoAiService.getSavedApiKey(appContext)
-            val currentModel = TomatoAiService.getSavedModel(appContext)
-            _uiState.update {
-                it.copy(
-                    showTomatoAi = true,
-                    tomatoAiApiKey = currentKey,
-                    tomatoAiSelectedModel = currentModel
-                )
-            }
+            selectMainTab(MainNavTab.TOMATO_AI)
         } else {
-            _uiState.update { it.copy(showTomatoAi = false) }
+            if (_uiState.value.activeTab == MainNavTab.TOMATO_AI) {
+                selectMainTab(MainNavTab.TASKS)
+            } else {
+                _uiState.update { it.copy(showTomatoAi = false) }
+            }
         }
     }
 
@@ -3329,7 +3538,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(
                 activeTomatoTakeover = null,
-                showFullScreenTimer = true,
+                activeTab = MainNavTab.TIMER,
+                showFullScreenTimer = false,
                 timer = it.timer.copy(
                     phase = TimerPhase.SHORT_BREAK,
                     countMode = TimerCountMode.COUNTDOWN,
@@ -3341,18 +3551,21 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         startOrResumeTimer()
     }
 
     fun takeoverAddFiveMinutes() {
         val delta = 5 * 60
         val now = System.currentTimeMillis()
+        val currentRem = _timerTick.value.remainingSeconds
         _uiState.update {
-            val newRemaining = (it.timer.remainingSeconds + delta).coerceAtLeast(60)
+            val newRemaining = (currentRem + delta).coerceAtLeast(60)
             val newTotal = maxOf(it.timer.totalPhaseSeconds, newRemaining)
             it.copy(
                 activeTomatoTakeover = null,
-                showFullScreenTimer = true,
+                activeTab = MainNavTab.TIMER,
+                showFullScreenTimer = false,
                 timer = it.timer.copy(
                     totalPhaseSeconds = newTotal,
                     remainingSeconds = newRemaining,
@@ -3362,6 +3575,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         startOrResumeTimer()
     }
 
@@ -3372,7 +3586,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update {
             it.copy(
                 activeTomatoTakeover = null,
-                showFullScreenTimer = true,
+                activeTab = MainNavTab.TIMER,
+                showFullScreenTimer = false,
                 timer = it.timer.copy(
                     phase = TimerPhase.FOCUS,
                     countMode = TimerCountMode.COUNTDOWN,
@@ -3384,13 +3599,15 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         startOrResumeTimer()
     }
 
     fun adjustTimerSeconds(deltaSeconds: Int) {
         val t = _uiState.value.timer
         if (t.countMode == TimerCountMode.STOPWATCH && t.phase == TimerPhase.FOCUS) return
-        val newRemaining = (t.remainingSeconds + deltaSeconds).coerceIn(60, 180 * 60)
+        val baseRem = if (t.hasStarted) _timerTick.value.remainingSeconds else t.remainingSeconds
+        val newRemaining = (baseRem + deltaSeconds).coerceIn(60, 180 * 60)
         val newTotal = maxOf(t.totalPhaseSeconds, newRemaining)
         val now = System.currentTimeMillis()
         _uiState.update {
@@ -3402,6 +3619,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         saveCurrentTimerToStorage()
         syncRunningTimerNotificationsAndAlarms()
     }
@@ -3411,7 +3629,8 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
         val now = System.currentTimeMillis()
         _uiState.update {
             it.copy(
-                showFullScreenTimer = true,
+                activeTab = MainNavTab.TIMER,
+                showFullScreenTimer = false,
                 timer = it.timer.copy(
                     activeTaskId = null,
                     phase = TimerPhase.FOCUS,
@@ -3424,6 +3643,7 @@ class FocusTodoViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        syncTimerTickFromUiState()
         startOrResumeTimer()
     }
 

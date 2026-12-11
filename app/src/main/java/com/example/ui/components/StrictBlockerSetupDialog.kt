@@ -518,7 +518,7 @@ fun StrictBlockerSetupDialog(
                                     }
                                 },
                                 singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedContainerColor = DarkSurfaceVariant,
                                     unfocusedContainerColor = DarkSurfaceVariant,
@@ -694,10 +694,10 @@ private fun PermissionGateCard(
                     containerColor = if (isGranted) DarkSurfaceVariant else CoralPrimary,
                     contentColor = if (isGranted) ForestEmerald else Color.White
                 ),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(46.dp)
                     .testTag(buttonTestTag)
             ) {
                 Icon(

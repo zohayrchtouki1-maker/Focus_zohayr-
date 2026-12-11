@@ -437,6 +437,7 @@ object FirestoreMappers {
         "unlockedSpecies" to forest.unlockedSpecies.map { it.name }.distinct(),
         "currentDailyStreak" to forest.currentDailyStreak,
         "bestDailyStreak" to forest.bestDailyStreak,
+        "harvestedTomatoes" to forest.harvestedTomatoes,
         "updatedAtEpochMillis" to updatedAtEpochMillis
     )
 
@@ -449,7 +450,8 @@ object FirestoreMappers {
                 unlockedSpecies = listOf(PlantSpecies.PINE),
                 plantedHistory = plantedHistory,
                 currentDailyStreak = 0,
-                bestDailyStreak = 0
+                bestDailyStreak = 0,
+                harvestedTomatoes = 0
             )
         }
         val unlockedRaw = map.getSafeStringList("unlockedSpecies").mapNotNull { rawName ->
@@ -466,7 +468,8 @@ object FirestoreMappers {
             unlockedSpecies = unlocked,
             plantedHistory = plantedHistory.sortedByDescending { it.plantedAtEpochMillis },
             currentDailyStreak = map.getSafeInt("currentDailyStreak", 0).coerceAtLeast(0),
-            bestDailyStreak = map.getSafeInt("bestDailyStreak", 0).coerceAtLeast(0)
+            bestDailyStreak = map.getSafeInt("bestDailyStreak", 0).coerceAtLeast(0),
+            harvestedTomatoes = map.getSafeInt("harvestedTomatoes", 0).coerceAtLeast(0)
         )
     }
 

@@ -625,9 +625,9 @@ private fun OnboardingChoiceCard(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (selected) CoralPrimary.copy(alpha = 0.14f) else DarkSurface,
-        border = BorderStroke(1.dp, if (selected) CoralPrimary else DarkOutline),
+        border = BorderStroke(1.dp, if (selected) CoralPrimary else com.example.ui.theme.DarkBorderSubtle),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)

@@ -1,49 +1,56 @@
 package com.example.ui.components
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AvTimer
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,55 +73,50 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
-import com.example.R
-import com.example.ui.theme.DarkBackground
-import com.example.ui.theme.DarkOutline
-import com.example.ui.theme.DarkSurface
-import com.example.ui.theme.DarkSurfaceVariant
-import com.example.ui.theme.DarkTextPrimary
-import com.example.ui.theme.DarkTextSecondary
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import com.example.mascot.LivingTomatoCanvas
-import com.example.mascot.TomatoState
-import com.example.model.AppLanguage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.FocusGamification
 import com.example.i18n.Strings
 import com.example.i18n.label
+import com.example.model.AppLanguage
 import com.example.model.TimerCountMode
 import com.example.model.TimerPhase
 import com.example.model.WhiteNoiseType
+import com.example.ui.theme.CoralContainerDark
 import com.example.ui.theme.CoralPrimary
-import com.example.ui.theme.FocusGradientEnd
-import com.example.ui.theme.FocusGradientStart
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.DarkTextMuted
+import com.example.ui.theme.DarkTextPrimary
+import com.example.ui.theme.DarkTextSecondary
 import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LongBreakColor
-import com.example.ui.theme.LongBreakGradientEnd
-import com.example.ui.theme.LongBreakGradientStart
 import com.example.ui.theme.ShortBreakColor
-import com.example.ui.theme.ShortBreakGradientEnd
-import com.example.ui.theme.ShortBreakGradientStart
+import com.example.ui.theme.SunlightGold
+import com.example.ui.theme.TabularTimerStyle
+import com.example.ui.theme.TrackCharcoal
 import com.example.viewmodel.MainUiState
+import com.example.viewmodel.TimerTickState
+import com.example.viewmodel.TimerUiState
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 fun formatSecondsMmSs(totalSeconds: Int): String {
     val safe = totalSeconds.coerceAtLeast(0)
@@ -123,9 +125,21 @@ fun formatSecondsMmSs(totalSeconds: Int): String {
     return "%02d:%02d".format(mins, secs)
 }
 
+/**
+ * Compact matte mini-timer pill used only in Expanded tablet layout.
+ */
 @Composable
 fun FloatingMiniTimerBar(
     uiState: MainUiState,
+    timerTickFlow: StateFlow<TimerTickState> = remember(uiState.timer) {
+        MutableStateFlow(
+            TimerTickState(
+                remainingSeconds = uiState.timer.remainingSeconds,
+                stopwatchSeconds = uiState.timer.stopwatchSeconds,
+                totalPhaseSeconds = uiState.timer.totalPhaseSeconds
+            )
+        )
+    },
     s: Strings,
     onExpand: () -> Unit,
     onStartOrResume: () -> Unit,
@@ -133,29 +147,18 @@ fun FloatingMiniTimerBar(
     modifier: Modifier = Modifier
 ) {
     val timer = uiState.timer
+    val tick by timerTickFlow.collectAsStateWithLifecycle()
     val displaySecs = if (timer.countMode == TimerCountMode.STOPWATCH && timer.phase == TimerPhase.FOCUS) {
-        timer.stopwatchSeconds
+        tick.stopwatchSeconds
     } else {
-        timer.remainingSeconds
+        tick.remainingSeconds
     }
-    val displayMinutesNumber = ((displaySecs + 59) / 60).coerceAtLeast(0)
-    val circleDisplayText = if (timer.isRunning || timer.hasStarted) {
-        formatSecondsMmSs(displaySecs)
-    } else {
-        displayMinutesNumber.toString()
-    }
-
-    val rimColor = when {
-        timer.isRunning && timer.phase == TimerPhase.FOCUS -> CoralPrimary
-        timer.isRunning && timer.phase == TimerPhase.SHORT_BREAK -> ShortBreakColor
-        timer.isRunning && timer.phase == TimerPhase.LONG_BREAK -> LongBreakColor
-        else -> DarkOutline
+    val accentColor = when (timer.phase) {
+        TimerPhase.FOCUS -> CoralPrimary
+        TimerPhase.SHORT_BREAK -> ShortBreakColor
+        TimerPhase.LONG_BREAK -> LongBreakColor
     }
 
-    val timerBadgeCount = uiState.unreadBadges.pomodoroUnread + uiState.unreadBadges.blockerUnread
-
-    // Bottom center: Floating circular Pomodoro timer widget (56dp) with dark night-sky gradient,
-    // subtle rim glow, and crisp white countdown number (tapping opens full-screen timer).
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -163,117 +166,249 @@ fun FloatingMiniTimerBar(
             .padding(bottom = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(62.dp)
+        Surface(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onExpand)
+                .testTag("mini_timer_bar"),
+            shape = CircleShape,
+            color = DarkSurface,
+            border = BorderStroke(1.dp, if (timer.isRunning) accentColor else DarkBorderSubtle)
         ) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                rimColor.copy(alpha = 0.32f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(56.dp)
-                    .shadow(elevation = 10.dp, shape = CircleShape)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF23273A),
-                                Color(0xFF141622),
-                                Color(0xFF0D0E15)
-                            )
-                        )
-                    )
-                    .border(
-                        width = 1.8.dp,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.55f),
-                                rimColor.copy(alpha = 0.85f),
-                                Color(0xFF2A2E42)
-                            )
-                        ),
-                        shape = CircleShape
-                    )
-                    .clickable(onClick = onExpand)
-                    .testTag("mini_timer_bar")
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Subtle night-sky stars/dots inside the circle
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.25f),
-                        radius = 1.2.dp.toPx(),
-                        center = Offset(size.width * 0.28f, size.height * 0.26f)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.18f),
-                        radius = 1.dp.toPx(),
-                        center = Offset(size.width * 0.74f, size.height * 0.30f)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.15f),
-                        radius = 1.dp.toPx(),
-                        center = Offset(size.width * 0.24f, size.height * 0.70f)
-                    )
-                }
-
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (timer.isRunning) accentColor else DarkTextSecondary)
+                )
                 Text(
-                    text = circleDisplayText,
+                    text = formatSecondsMmSs(displaySecs),
                     fontFamily = JetBrainsMonoFontFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = if (circleDisplayText.length > 2) 13.sp else 19.sp,
-                    color = Color.White,
-                    maxLines = 1
+                    fontSize = 15.sp,
+                    color = DarkTextPrimary
                 )
-            }
-
-            if (timerBadgeCount > 0) {
-                WhatsAppUnreadBadge(
-                    count = timerBadgeCount,
-                    minSize = 19.dp,
-                    fontSize = 10.sp,
-                    borderColor = Color(0xFF0D0E15),
-                    testTag = "badge_mini_timer",
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 2.dp, y = (-2).dp)
-                )
-            }
-
-            // Hidden/subtle quick play-pause action badge for accessibility & testTag("mini_timer_play_pause")
-            val pauseBlocked = timer.strictMode && timer.phase == TimerPhase.FOCUS && timer.isRunning
-            if (timer.isRunning) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 2.dp, y = 2.dp)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(CoralPrimary)
-                        .border(1.dp, DarkBackground, CircleShape)
-                        .clickable(enabled = !pauseBlocked) {
-                            onPause()
-                        }
-                        .testTag("mini_timer_play_pause")
+                IconButton(
+                    onClick = { if (timer.isRunning) onPause() else onStartOrResume() },
+                    modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = if (pauseBlocked) Icons.Default.Lock else Icons.Default.Pause,
-                        contentDescription = s.pause,
-                        tint = Color.White,
-                        modifier = Modifier.size(11.dp)
+                        imageVector = if (timer.isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (timer.isRunning) s.pause else s.start,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private data class TimerPresetSpec(
+    val phase: TimerPhase,
+    val minutes: Int,
+    val labelAr: String,
+    val labelEn: String,
+    val labelFr: String,
+    val testTag: String
+)
+
+private val QuickTimerPresets = listOf(
+    TimerPresetSpec(TimerPhase.FOCUS, 25, "25 دقيقة", "25 min", "25 min", "preset_focus_25"),
+    TimerPresetSpec(TimerPhase.FOCUS, 50, "50 دقيقة", "50 min", "50 min", "preset_focus_50"),
+    TimerPresetSpec(TimerPhase.SHORT_BREAK, 5, "5 دقيقة راحة", "5 min break", "5 min pause", "preset_short_5"),
+    TimerPresetSpec(TimerPhase.LONG_BREAK, 15, "15 دقيقة راحة", "15 min break", "15 min pause", "preset_long_15")
+)
+
+/**
+ * Isolated composable that collects the 1-second timer tick StateFlow so ONLY the circular
+ * progress gauge and countdown digits recompose every second (true 60fps performance).
+ *
+ * Strictly clean & mature interior — NO tomato mascot or logo inside the timer ring.
+ */
+@Composable
+private fun IsolatedFocusTimerDial(
+    timer: TimerUiState,
+    timerTickFlow: StateFlow<TimerTickState>,
+    contextLabel: String,
+    statusSubtext: String,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val tick by timerTickFlow.collectAsStateWithLifecycle()
+    val isStopwatch = timer.countMode == TimerCountMode.STOPWATCH && timer.phase == TimerPhase.FOCUS
+    val displaySecs = if (isStopwatch) tick.stopwatchSeconds else tick.remainingSeconds
+
+    val targetProgress = if (isStopwatch) {
+        (tick.stopwatchSeconds % 60) / 60f
+    } else {
+        if (tick.totalPhaseSeconds > 0) {
+            (tick.remainingSeconds.toFloat() / tick.totalPhaseSeconds.toFloat()).coerceIn(0f, 1f)
+        } else 1f
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 320),
+        label = "timer_arc_progress"
+    )
+    val animatedAccent by animateColorAsState(
+        targetValue = accentColor,
+        animationSpec = tween(durationMillis = 300),
+        label = "timer_accent"
+    )
+
+    val pulseTransition = rememberInfiniteTransition(label = "focus_wave")
+    val wavePhase by pulseTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "wave_phase"
+    )
+
+    Box(
+        modifier = modifier.size(276.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val canvasMin = size.minDimension
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val tickOuterR = canvasMin * 0.485f
+            val majorTickLen = 9.dp.toPx()
+            val minorTickLen = 5.dp.toPx()
+            val arcRadius = canvasMin * 0.415f
+            val arcStrokeWidth = 9.dp.toPx()
+
+            // 60 evenly spaced fine radial clock-face tick marks around circumference
+            val totalTicks = 60
+            for (i in 0 until totalTicks) {
+                val fraction = i.toFloat() / totalTicks.toFloat()
+                val angleDeg = -90f + fraction * 360f
+                val angleRad = (angleDeg * PI / 180.0).toFloat()
+                val isMajor = i % 5 == 0
+                val isLit = fraction <= animatedProgress
+                val len = if (isMajor) majorTickLen else minorTickLen
+                val startR = tickOuterR - len
+                val start = Offset(
+                    center.x + startR * cos(angleRad),
+                    center.y + startR * sin(angleRad)
+                )
+                val end = Offset(
+                    center.x + tickOuterR * cos(angleRad),
+                    center.y + tickOuterR * sin(angleRad)
+                )
+                drawLine(
+                    color = when {
+                        isLit && isMajor -> animatedAccent.copy(alpha = 0.85f)
+                        isLit -> animatedAccent.copy(alpha = 0.42f)
+                        isMajor -> Color(0xFF343846)
+                        else -> Color(0xFF232632)
+                    },
+                    start = start,
+                    end = end,
+                    strokeWidth = if (isMajor) 2.dp.toPx() else 1.2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Remaining track ring in dark charcoal (#1F2128)
+            drawCircle(
+                color = TrackCharcoal,
+                radius = arcRadius,
+                center = center,
+                style = Stroke(width = arcStrokeWidth, cap = StrokeCap.Round)
+            )
+
+            // Active matte progress arc
+            val arcTopLeft = Offset(center.x - arcRadius, center.y - arcRadius)
+            val arcSize = Size(arcRadius * 2f, arcRadius * 2f)
+            drawArc(
+                color = animatedAccent,
+                startAngle = -90f,
+                sweepAngle = 360f * animatedProgress,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = arcStrokeWidth, cap = StrokeCap.Round)
+            )
+
+            // Subtle inner recessed ring hairline
+            drawCircle(
+                color = Color.White.copy(alpha = 0.04f),
+                radius = arcRadius - 14.dp.toPx(),
+                center = center,
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+
+        // Clean, centered interior: Context label, Tabular digits, Status subtext, Subtle Focus Wave
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+            Text(
+                text = contextLabel,
+                style = MaterialTheme.typography.labelLarge,
+                color = animatedAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Text(
+                text = formatSecondsMmSs(displaySecs),
+                style = TabularTimerStyle,
+                color = DarkTextPrimary,
+                maxLines = 1,
+                modifier = Modifier.testTag("timer_display_digits")
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = statusSubtext,
+                style = MaterialTheme.typography.bodySmall,
+                color = DarkTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Delicate animated focus wave / pulse indicator beneath time
+            Canvas(
+                modifier = Modifier
+                    .width(72.dp)
+                    .height(16.dp)
+            ) {
+                val barCount = 9
+                val spacing = size.width / (barCount - 1)
+                val centerY = size.height / 2f
+                for (i in 0 until barCount) {
+                    val x = i * spacing
+                    val distFromCenter = kotlin.math.abs(i - (barCount - 1) / 2f) / ((barCount - 1) / 2f)
+                    val envelope = (1f - distFromCenter * 0.65f).coerceIn(0.25f, 1f)
+                    val amplitude = if (timer.isRunning) {
+                        val osc = (sin(wavePhase + i * 0.72f) + 1f) * 0.5f
+                        (2.5.dp.toPx() + osc * 5.5.dp.toPx()) * envelope
+                    } else {
+                        2.dp.toPx() * envelope
+                    }
+                    drawLine(
+                        color = if (timer.isRunning) animatedAccent.copy(alpha = 0.78f) else DarkTextSecondary.copy(alpha = 0.45f),
+                        start = Offset(x, centerY - amplitude),
+                        end = Offset(x, centerY + amplitude),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
             }
@@ -283,897 +418,999 @@ fun FloatingMiniTimerBar(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FullScreenTimerOverlay(
+fun FocusTimerScreen(
     uiState: MainUiState,
+    timerTickFlow: StateFlow<TimerTickState>,
     s: Strings,
-    onCollapse: () -> Unit,
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
     onStop: () -> Unit,
-    onSkipBreak: () -> Unit,
+    onSkipPhase: () -> Unit,
+    onSelectPreset: (TimerPhase, Int) -> Unit,
     onSetCountMode: (TimerCountMode) -> Unit,
     onToggleStrictMode: () -> Unit,
     onSelectTask: (String?) -> Unit,
     onCompleteActiveTask: (String) -> Unit,
     onSetWhiteNoise: (WhiteNoiseType) -> Unit,
     onSetWhiteNoiseVolume: (Float) -> Unit,
-    onOpenStrictBlockerSetup: () -> Unit = {},
-    onDismissStatusBanner: () -> Unit = {},
-    onAdjustTimeSeconds: (Int) -> Unit = {}
+    onOpenStrictBlockerSetup: () -> Unit,
+    onOpenBackgroundPermissions: () -> Unit,
+    onOpenAvatarPicker: () -> Unit,
+    onOpenAnalytics: () -> Unit,
+    onDismissStatusBanner: () -> Unit,
+    onAdjustTimeSeconds: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val haptics = LocalHapticFeedback.current
     val timer = uiState.timer
     val settings = uiState.data.settings
-    val activeTask = uiState.data.tasks.find { it.id == timer.activeTaskId }
+    val lang = settings.language
+    val isAr = lang == AppLanguage.AR
+    val haptics = LocalHapticFeedback.current
 
-    var showTaskPicker by remember { mutableStateOf(false) }
-    var showNoiseMixer by remember { mutableStateOf(false) }
-    var showStrictExitWarning by remember { mutableStateOf(false) }
-
-    fun attemptCloseOrAbandon() {
-        if (timer.strictMode && timer.isRunning && timer.phase == TimerPhase.FOCUS) {
-            showStrictExitWarning = true
-        } else {
-            onCollapse()
-        }
+    val activeTask = remember(uiState.data.tasks, timer.activeTaskId) {
+        uiState.data.tasks.find { it.id == timer.activeTaskId }
+    }
+    val activeProject = remember(uiState.data.projects, activeTask?.projectId) {
+        activeTask?.projectId?.let { pid -> uiState.data.projects.find { it.id == pid } }
+    }
+    val harvestedTomatoes = remember(uiState.data.forestState, uiState.data.focusRecords) {
+        FocusGamification.effectiveHarvestedTomatoes(uiState.data.forestState, uiState.data.focusRecords)
     }
 
-    BackHandler {
-        attemptCloseOrAbandon()
-    }
+    var showTaskPickerSheet by remember { mutableStateOf(false) }
+    var showSoundSheet by remember { mutableStateOf(false) }
+    var showAbandonDialog by remember { mutableStateOf(false) }
 
-    val gradTop by animateColorAsState(
-        targetValue = when (timer.phase) {
-            TimerPhase.FOCUS -> FocusGradientStart
-            TimerPhase.SHORT_BREAK -> ShortBreakGradientStart
-            TimerPhase.LONG_BREAK -> LongBreakGradientStart
-        },
-        label = "gradTop"
-    )
-    val gradBottom by animateColorAsState(
-        targetValue = when (timer.phase) {
-            TimerPhase.FOCUS -> FocusGradientEnd
-            TimerPhase.SHORT_BREAK -> ShortBreakGradientEnd
-            TimerPhase.LONG_BREAK -> LongBreakGradientEnd
-        },
-        label = "gradBottom"
-    )
-    val ringAccent = when (timer.phase) {
+    val accentColor = when (timer.phase) {
         TimerPhase.FOCUS -> CoralPrimary
         TimerPhase.SHORT_BREAK -> ShortBreakColor
         TimerPhase.LONG_BREAK -> LongBreakColor
     }
 
-    val isStopwatch = timer.countMode == TimerCountMode.STOPWATCH && timer.phase == TimerPhase.FOCUS
-    val displaySecs = if (isStopwatch) timer.stopwatchSeconds else timer.remainingSeconds
-    val targetProgress = if (isStopwatch) {
-        ((timer.stopwatchSeconds % 60) / 60f)
-    } else {
-        if (timer.totalPhaseSeconds > 0) {
-            timer.remainingSeconds.toFloat() / timer.totalPhaseSeconds.toFloat()
-        } else 1f
+    val contextLabel = when (timer.phase) {
+        TimerPhase.FOCUS -> activeProject?.name ?: when (lang) {
+            AppLanguage.AR -> "جلسة تركيز"
+            AppLanguage.EN -> "Focus Session"
+            AppLanguage.FR -> "Session Focus"
+        }
+        TimerPhase.SHORT_BREAK -> when (lang) {
+            AppLanguage.AR -> "استراحة قصيرة"
+            AppLanguage.EN -> "Short Break"
+            AppLanguage.FR -> "Pause Courte"
+        }
+        TimerPhase.LONG_BREAK -> when (lang) {
+            AppLanguage.AR -> "استراحة طويلة"
+            AppLanguage.EN -> "Long Break"
+            AppLanguage.FR -> "Pause Longue"
+        }
     }
-    val animatedProgress by animateFloatAsState(
-        targetValue = targetProgress,
-        animationSpec = tween(durationMillis = 450),
-        label = "ringProgress"
-    )
+
+    val statusSubtext = when {
+        timer.isRunning && timer.phase == TimerPhase.FOCUS -> when (lang) {
+            AppLanguage.AR -> "تركيز عميق قيد التشغيل"
+            AppLanguage.EN -> "Deep focus in progress"
+            AppLanguage.FR -> "Concentration en cours"
+        }
+        timer.isRunning -> when (lang) {
+            AppLanguage.AR -> "خذ نفساً عميقاً وأرح عينيك"
+            AppLanguage.EN -> "Rest your eyes and recharge"
+            AppLanguage.FR -> "Reposez-vous un instant"
+        }
+        timer.hasStarted -> when (lang) {
+            AppLanguage.AR -> "متوقف مؤقتاً"
+            AppLanguage.EN -> "Paused"
+            AppLanguage.FR -> "En pause"
+        }
+        else -> when (lang) {
+            AppLanguage.AR -> "مستعد للبدء"
+            AppLanguage.EN -> "Ready to focus"
+            AppLanguage.FR -> "Prêt à démarrer"
+        }
+    }
+
+    val greetingLine = remember(lang, uiState.userProfile.name) {
+        FocusGamification.getDynamicGreeting(lang, uiState.userProfile.name)
+    }
+    val userAvatar = uiState.userProfile.avatarEmoji.ifBlank { "🍅" }
+    val strictActive = timer.strictMode || settings.strictBlockerEnabled
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(gradTop, gradBottom)))
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(DarkBackground)
+            .testTag("focus_timer_screen")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .statusBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(top = 12.dp, bottom = MatteDockBottomClearance + 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top Bar: Collapse + Task Switcher Pill
+            // --- Header: Profile Avatar + Dynamic Greeting | Tomato Pill + Notification Bell ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { attemptCloseOrAbandon() },
-                    modifier = Modifier.testTag("timer_collapse_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ExpandMore,
-                        contentDescription = "Minimize",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // Task Switcher Pill
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = DarkSurface,
-                    border = BorderStroke(1.dp, DarkOutline),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable { showTaskPicker = true }
-                        .testTag("timer_task_switcher_pill")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        if (activeTask != null) {
-                            TomatoIcon(filled = true, size = 16.dp, tint = ringAccent)
-                            Text(
-                                text = activeTask.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${activeTask.completedPomodoros}/${activeTask.estimatedPomodoros}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
-                            if (!activeTask.isCompleted) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = s.completeTask,
-                                    tint = ForestEmerald,
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clickable { onCompleteActiveTask(activeTask.id) }
-                                )
-                            }
-                        } else {
-                            Icon(Icons.Default.SwapHoriz, null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = s.freeFocus,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // Shield Icon Button: 🛡️ الحظر الصارم
-                val blockerReady = uiState.strictBlockerPermissions.isFullyReady &&
-                    (timer.strictMode || settings.strictBlockerEnabled)
-                Box {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = if (blockerReady) ForestEmerald.copy(alpha = 0.2f) else DarkSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (blockerReady) ForestEmerald.copy(alpha = 0.7f) else CoralPrimary.copy(alpha = 0.65f)
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onOpenStrictBlockerSetup() }
-                            .testTag("open_strict_blocker_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Security,
-                                contentDescription = "🛡️ الحظر الصارم",
-                                tint = if (blockerReady) ForestEmerald else CoralPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "🛡️ الحظر الصارم",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    }
-                    WhatsAppUnreadBadge(
-                        count = uiState.unreadBadges.blockerUnread,
-                        minSize = 18.dp,
-                        fontSize = 10.sp,
-                        borderColor = DarkBackground,
-                        testTag = "badge_strict_blocker",
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 4.dp, y = (-5).dp)
-                    )
-                }
-            }
-
-            if (!uiState.statusBannerMessage.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = CoralPrimary.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, CoralPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onDismissStatusBanner() }
-                        .testTag("strict_blocker_warning_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = uiState.statusBannerMessage,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Mode & Strict Badges
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = DarkSurfaceVariant
-                ) {
-                    Text(
-                        text = timer.phase.label(s),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
-                }
-                if (timer.strictMode || settings.strictBlockerEnabled) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF39C12).copy(alpha = 0.25f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onOpenStrictBlockerSetup() }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(Icons.Default.Lock, null, tint = Color(0xFFFDE68A), modifier = Modifier.size(14.dp))
-                            Text(
-                                text = s.strictModeActive,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFFDE68A)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Active Timer Co-Pilot (Living Tomato)
-            val isPausedOrCancelling = (!timer.isRunning && timer.hasStarted) || showStrictExitWarning
-            val copilotState = when {
-                isPausedOrCancelling -> TomatoState.FURIOUS_SHAKE
-                timer.isRunning && timer.phase == TimerPhase.FOCUS -> TomatoState.DEEP_FOCUS
-                timer.isRunning -> TomatoState.SLEEPY_DOZE
-                else -> TomatoState.IDLE_BREATHE
-            }
-            val copilotLine = when {
-                isPausedOrCancelling -> when (settings.language) {
-                    AppLanguage.AR -> "هل ستتوقف الآن؟ لم يتبقَّ سوى القليل!"
-                    AppLanguage.FR -> "Arrêter maintenant ? Il ne reste plus grand-chose !"
-                    AppLanguage.EN -> "Stopping now? There's only a little bit left!"
-                }
-                timer.isRunning && timer.phase == TimerPhase.FOCUS -> when (settings.language) {
-                    AppLanguage.AR -> "تركيز عميق... أنا أراقب الوقت معك 🎯"
-                    AppLanguage.FR -> "Concentration profonde... je veille sur le temps 🎯"
-                    AppLanguage.EN -> "Deep focus mode... I've got my eyes on the clock 🎯"
-                }
-                timer.isRunning -> when (settings.language) {
-                    AppLanguage.AR -> "استراحة هانئة، جدّد طاقتك 🌿"
-                    AppLanguage.FR -> "Bonne pause, rechargez votre énergie 🌿"
-                    AppLanguage.EN -> "Rest easy, recharge your energy 🌿"
-                }
-                else -> when (settings.language) {
-                    AppLanguage.AR -> "اضغط على الدائرة للبدء متى كنت مستعداً 🍅"
-                    AppLanguage.FR -> "Touchez le cercle pour démarrer quand vous êtes prêt 🍅"
-                    AppLanguage.EN -> "Tap the circle to start whenever you're ready 🍅"
-                }
-            }
-
-            Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                LivingTomatoCanvas(
-                    state = copilotState,
-                    transitionId = copilotState.ordinal.toLong(),
-                    size = 56.dp
-                )
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = DarkSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isPausedOrCancelling) CoralPrimary.copy(alpha = 0.65f) else DarkOutline
-                    ),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurface)
+                            .border(1.dp, DarkBorderSubtle, CircleShape)
+                            .clickable(onClick = onOpenAvatarPicker)
+                            .testTag("timer_header_avatar"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = userAvatar, fontSize = 20.sp)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = greetingLine,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val streak = uiState.data.forestState.currentDailyStreak
+                        Text(
+                            text = if (streak > 0) {
+                                if (isAr) "سلسلة $streak أيام 🔥" else "$streak day streak 🔥"
+                            } else {
+                                if (isAr) "وقت الإنجاز الهادئ" else "Calm, deep focus"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DarkTextMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TomatoCounterPill(
+                        count = harvestedTomatoes,
+                        onClick = onOpenAnalytics
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(DarkSurface)
+                            .border(1.dp, DarkBorderSubtle, CircleShape)
+                            .clickable(onClick = onOpenBackgroundPermissions)
+                            .testTag("timer_notifications_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Notifications,
+                            contentDescription = if (isAr) "التنبيهات والأذونات" else "Notifications",
+                            tint = DarkTextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+
+            // Status banner if active (e.g. strict mode warning)
+            val banner = uiState.statusBannerMessage
+            if (!banner.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onDismissStatusBanner),
+                    shape = RoundedCornerShape(12.dp),
+                    color = CoralContainerDark,
+                    border = BorderStroke(1.dp, CoralPrimary.copy(alpha = 0.5f))
+                ) {
                     Text(
-                        text = copilotLine,
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        text = banner,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = DarkTextPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(22.dp))
 
-            // Large Circular Progress Ring (Tap to Play/Pause)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(258.dp)
-                    .clip(CircleShape)
-                    .clickable {
+            // --- Center Circular Timer (CLEAN & MATURE — NO MASCOT INSIDE) ---
+            IsolatedFocusTimerDial(
+                timer = timer,
+                timerTickFlow = timerTickFlow,
+                contextLabel = contextLabel,
+                statusSubtext = statusSubtext,
+                accentColor = accentColor
+            )
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // --- Timer Controls: Outline Skip | Primary Matte Red CTA | Outline Pause/Stop ---
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Skip phase outline pill
+                OutlinedButton(
+                    onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSkipPhase()
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("timer_skip_button"),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, DarkBorderSubtle),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = DarkSurface,
+                        contentColor = DarkTextPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.SkipNext,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = DarkTextMuted
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = when (lang) {
+                            AppLanguage.AR -> "تخطي"
+                            AppLanguage.EN -> "Skip"
+                            AppLanguage.FR -> "Passer"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
+                    )
+                }
+
+                // Primary Matte Tomato-Red Pill CTA
+                Button(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (timer.isRunning) {
-                            if (!(timer.strictMode && timer.phase == TimerPhase.FOCUS)) {
+                            if (timer.strictMode && timer.phase == TimerPhase.FOCUS) {
+                                onOpenStrictBlockerSetup()
+                            } else {
                                 onPause()
                             }
                         } else {
                             onStartOrResume()
                         }
-                    }
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeWidth = 10.dp.toPx()
-                    val diameter = size.minDimension - strokeWidth
-                    val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
-                    val centerPt = Offset(size.width / 2f, size.height / 2f)
-                    val outerTickRadius = (diameter / 2f) - 14.dp.toPx()
-
-                    // 60 evenly spaced radial clock-face tick marks
-                    for (tick in 0 until 60) {
-                        val isMajor = tick % 5 == 0
-                        val angleRad = ((tick * 6f) - 90f) * (PI / 180.0)
-                        val tickLen = if (isMajor) 8.dp.toPx() else 4.dp.toPx()
-                        val innerR = outerTickRadius - tickLen
-                        val startPt = Offset(
-                            centerPt.x + (innerR * cos(angleRad)).toFloat(),
-                            centerPt.y + (innerR * sin(angleRad)).toFloat()
-                        )
-                        val endPt = Offset(
-                            centerPt.x + (outerTickRadius * cos(angleRad)).toFloat(),
-                            centerPt.y + (outerTickRadius * sin(angleRad)).toFloat()
-                        )
-                        drawLine(
-                            color = if (isMajor) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.09f),
-                            start = startPt,
-                            end = endPt,
-                            strokeWidth = if (isMajor) 1.8.dp.toPx() else 1.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                    }
-
-                    // Track
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.08f),
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = Size(diameter, diameter),
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 52.dp)
+                        .testTag("timer_play_pause_button"),
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = Color.White
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = when {
+                            timer.isRunning && timer.strictMode && timer.phase == TimerPhase.FOCUS -> Icons.Default.Lock
+                            timer.isRunning -> Icons.Default.Pause
+                            else -> Icons.Default.PlayArrow
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
                     )
-
-                    // Matte Tomato Red Active Arc
-                    drawArc(
-                        color = ringAccent,
-                        startAngle = -90f,
-                        sweepAngle = 360f * animatedProgress,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = Size(diameter, diameter),
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            timer.isRunning && timer.strictMode && timer.phase == TimerPhase.FOCUS ->
+                                if (isAr) "وضع صارم" else "Strict Mode"
+                            timer.isRunning -> when (lang) {
+                                AppLanguage.AR -> "إيقاف مؤقت"
+                                AppLanguage.EN -> "Pause"
+                                AppLanguage.FR -> "Pause"
+                            }
+                            timer.hasStarted -> when (lang) {
+                                AppLanguage.AR -> "استئناف"
+                                AppLanguage.EN -> "Resume"
+                                AppLanguage.FR -> "Reprendre"
+                            }
+                            timer.phase != TimerPhase.FOCUS -> when (lang) {
+                                AppLanguage.AR -> "بدء الراحة"
+                                AppLanguage.EN -> "Start Break"
+                                AppLanguage.FR -> "Démarrer"
+                            }
+                            else -> when (lang) {
+                                AppLanguage.AR -> "بدء التركيز"
+                                AppLanguage.EN -> "Start Focus"
+                                AppLanguage.FR -> "Démarrer"
+                            }
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Image(
-                        painter = painterResource(id = R.drawable.app_logo),
-                        contentDescription = "Tomato Clock",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
+                // Secondary outline pill: Pause/Stop when started, or Stopwatch toggle when idle
+                OutlinedButton(
+                    onClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (timer.hasStarted) {
+                            if (timer.isRunning && timer.phase == TimerPhase.FOCUS) {
+                                showAbandonDialog = true
+                            } else {
+                                onStop()
+                            }
+                        } else {
+                            val nextMode = if (timer.countMode == TimerCountMode.COUNTDOWN) {
+                                TimerCountMode.STOPWATCH
+                            } else {
+                                TimerCountMode.COUNTDOWN
+                            }
+                            onSetCountMode(nextMode)
+                        }
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("timer_stop_or_mode_button"),
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, DarkBorderSubtle),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = DarkSurface,
+                        contentColor = DarkTextPrimary
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = if (timer.hasStarted) Icons.Default.Stop else {
+                            if (timer.countMode == TimerCountMode.COUNTDOWN) Icons.Default.AvTimer else Icons.Default.Timer
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (timer.hasStarted) CoralPrimary else DarkTextMuted
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = formatSecondsMmSs(displaySecs),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 52.sp,
-                        color = DarkTextPrimary,
-                        style = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = 52.sp,
-                            fontFeatureSettings = "tnum"
-                        )
+                        text = if (timer.hasStarted) {
+                            when (lang) {
+                                AppLanguage.AR -> "إنهاء"
+                                AppLanguage.EN -> "Stop"
+                                AppLanguage.FR -> "Arrêter"
+                            }
+                        } else {
+                            if (timer.countMode == TimerCountMode.COUNTDOWN) {
+                                if (isAr) "إيقاف" else "Up"
+                            } else {
+                                if (isAr) "مؤقت" else "Down"
+                            }
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    // Subtle focus wave indicator
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // --- Quick Session Presets (Horizontal Pill Row) ---
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickTimerPresets.forEach { preset ->
+                    val isActive = timer.countMode == TimerCountMode.COUNTDOWN &&
+                        timer.phase == preset.phase &&
+                        timer.totalPhaseSeconds == preset.minutes * 60
+                    val label = when (lang) {
+                        AppLanguage.AR -> preset.labelAr
+                        AppLanguage.EN -> preset.labelEn
+                        AppLanguage.FR -> preset.labelFr
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectPreset(preset.phase, preset.minutes)
+                            }
+                            .testTag(preset.testTag),
+                        shape = CircleShape,
+                        color = if (isActive) CoralContainerDark else DarkSurface,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isActive) CoralPrimary else DarkBorderSubtle
+                        )
                     ) {
-                        listOf(0.45f, 0.85f, 1.0f, 0.7f, 0.45f).forEach { barAlpha ->
-                            Box(
-                                modifier = Modifier
-                                    .width(3.dp)
-                                    .height(if (timer.isRunning) (10 * barAlpha).dp else 4.dp)
-                                    .clip(CircleShape)
-                                    .background(ringAccent.copy(alpha = if (timer.isRunning) barAlpha else 0.35f))
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isActive) DarkTextPrimary else DarkTextMuted,
+                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isStopwatch) s.stopwatchMode else s.countdownMode,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DarkTextSecondary
-                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            if (!isStopwatch) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
-                ) {
-                    val isAr = settings.language == AppLanguage.AR
-                    listOf(
-                        (if (isAr) "-5 د" else "-5m") to { onAdjustTimeSeconds(-5 * 60) },
-                        (if (isAr) "+5 د" else "+5m") to { onAdjustTimeSeconds(5 * 60) },
-                        (if (isAr) "25 د" else "25m") to { onAdjustTimeSeconds(25 * 60 - timer.remainingSeconds) },
-                        (if (isAr) "50 د" else "50m") to { onAdjustTimeSeconds(50 * 60 - timer.remainingSeconds) },
-                        (if (isAr) "15 د" else "15m") to { onAdjustTimeSeconds(15 * 60 - timer.remainingSeconds) }
-                    ).forEachIndexed { idx, (label, action) ->
-                        val isPlus = idx == 1
-                        Surface(
-                            shape = CircleShape,
-                            color = DarkSurface,
-                            border = BorderStroke(1.dp, if (isPlus) CoralPrimary.copy(alpha = 0.55f) else DarkOutline),
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    action()
-                                }
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isPlus) CoralPrimary else DarkTextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-            } else {
-                Spacer(modifier = Modifier.height(22.dp))
-            }
-
-            // Action Controls
+            // --- Compact Utility Tools Row: Ambient Sound, Strict Mode Shield, +5m ---
             Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (!timer.hasStarted) {
-                    Button(
-                        onClick = onStartOrResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = ringAccent, contentColor = Color.White),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(54.dp)
-                            .width(170.dp)
-                            .testTag("timer_start_button")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.start, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                } else if (timer.isRunning) {
-                    if (!(timer.strictMode && timer.phase == TimerPhase.FOCUS)) {
-                        Button(
-                            onClick = onPause,
-                            colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant, contentColor = Color(0xFFF2F2F5)),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .height(52.dp)
-                                .testTag("timer_pause_button")
-                        ) {
-                            Icon(Icons.Default.Pause, null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(s.pause, style = MaterialTheme.typography.titleSmall)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            if (timer.strictMode && timer.phase == TimerPhase.FOCUS) {
-                                showStrictExitWarning = true
-                            } else {
-                                onStop()
-                            }
-                        },
-                        border = BorderStroke(1.dp, DarkOutline),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = DarkSurface,
-                            contentColor = Color(0xFFF2F2F5)
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(52.dp)
-                            .testTag("timer_stop_button")
-                    ) {
-                        Icon(Icons.Default.Stop, null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.stop, style = MaterialTheme.typography.titleSmall)
-                    }
-                } else {
-                    // Paused state
-                    Button(
-                        onClick = onStartOrResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = ringAccent, contentColor = Color.White),
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(52.dp)
-                            .testTag("timer_resume_button")
-                    ) {
-                        Icon(Icons.Default.PlayArrow, null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.resume, style = MaterialTheme.typography.titleSmall)
-                    }
-
-                    OutlinedButton(
-                        onClick = onStop,
-                        border = BorderStroke(1.dp, DarkOutline),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = DarkSurface,
-                            contentColor = Color(0xFFF2F2F5)
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier.height(52.dp)
-                    ) {
-                        Icon(Icons.Default.Stop, null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.stop, style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-
-                if (timer.phase != TimerPhase.FOCUS) {
-                    OutlinedButton(
-                        onClick = onSkipBreak,
-                        border = BorderStroke(1.dp, DarkOutline),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = DarkSurface,
-                            contentColor = Color(0xFFF2F2F5)
-                        ),
-                        shape = CircleShape,
-                        modifier = Modifier.height(52.dp)
-                    ) {
-                        Icon(Icons.Default.FastForward, null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(s.skipBreak, style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            // Bottom Toolbar: Timer Mode, Strict Mode, White Noise Mixer
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = DarkSurface,
-                border = BorderStroke(1.dp, DarkOutline),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    TimerToolbarItem(
-                        icon = if (timer.countMode == TimerCountMode.COUNTDOWN) Icons.Default.Timer else Icons.Default.AvTimer,
-                        label = if (timer.countMode == TimerCountMode.COUNTDOWN) s.countdownMode else s.stopwatchMode,
-                        active = true,
-                        onClick = {
-                            val next = if (timer.countMode == TimerCountMode.COUNTDOWN) {
-                                TimerCountMode.STOPWATCH
-                            } else {
-                                TimerCountMode.COUNTDOWN
-                            }
-                            onSetCountMode(next)
-                        },
-                        modifier = Modifier.testTag("timer_mode_toggle")
-                    )
-
-                    TimerToolbarItem(
-                        icon = Icons.Default.Security,
-                        label = "🛡️ الحظر الصارم",
-                        active = timer.strictMode || settings.strictBlockerEnabled,
-                        onClick = onOpenStrictBlockerSetup,
-                        modifier = Modifier.testTag("timer_strict_toggle")
-                    )
-
-                    TimerToolbarItem(
-                        icon = Icons.Default.GraphicEq,
-                        label = if (settings.whiteNoise == WhiteNoiseType.NONE) {
-                            s.whiteNoise
-                        } else {
-                            settings.whiteNoise.label(s)
-                        },
-                        active = settings.whiteNoise != WhiteNoiseType.NONE,
-                        onClick = { showNoiseMixer = true },
-                        modifier = Modifier.testTag("timer_noise_button")
-                    )
-                }
-            }
-        }
-    }
-
-    // Strict Mode Exit Warning
-    if (showStrictExitWarning) {
-        AlertDialog(
-            onDismissRequest = { showStrictExitWarning = false },
-            title = { Text(s.strictModeWarningTitle) },
-            text = { Text(s.strictModeWarningBody) },
-            confirmButton = {
-                TextButton(onClick = { showStrictExitWarning = false }) {
-                    Text(s.stayFocused, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showStrictExitWarning = false
-                        onStop()
-                        onCollapse()
-                    }
-                ) { Text(s.abandonAnyway, color = CoralPrimary) }
-            }
-        )
-    }
-
-    // Task Switcher Sheet
-    if (showTaskPicker) {
-        ModalBottomSheet(
-            onDismissRequest = { showTaskPicker = false },
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-            ) {
-                Text(
-                    text = s.selectTaskToFocus,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-
+                // White Noise Pill
+                val soundActive = settings.whiteNoise != WhiteNoiseType.NONE
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (timer.activeTaskId == null) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 42.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            onSelectTask(null)
-                            showTaskPicker = false
-                        }
+                        .clickable { showSoundSheet = true }
+                        .testTag("timer_white_noise_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (soundActive) DarkSurfaceVariant else DarkSurface,
+                    border = BorderStroke(1.dp, if (soundActive) ForestEmerald.copy(alpha = 0.55f) else DarkBorderSubtle)
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Text(s.freeFocus, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        if (timer.activeTaskId == null) Icon(Icons.Default.Check, null, tint = CoralPrimary)
+                        Icon(
+                            imageVector = if (soundActive) Icons.Default.GraphicEq else Icons.Default.MusicNote,
+                            contentDescription = null,
+                            tint = if (soundActive) ForestEmerald else DarkTextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (soundActive) settings.whiteNoise.label(s) else {
+                                if (isAr) "أصوات التركيز" else "Ambient"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (soundActive) DarkTextPrimary else DarkTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Strict Mode Shield Pill
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onOpenStrictBlockerSetup() }
+                        .testTag("timer_strict_mode_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (strictActive) CoralContainerDark else DarkSurface,
+                    border = BorderStroke(1.dp, if (strictActive) CoralPrimary.copy(alpha = 0.7f) else DarkBorderSubtle)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Security,
+                            contentDescription = null,
+                            tint = if (strictActive) CoralPrimary else DarkTextMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (strictActive) {
+                                if (isAr) "الحظر مفعل" else "Blocker On"
+                            } else {
+                                if (isAr) "الوضع الصارم" else "Strict"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (strictActive) DarkTextPrimary else DarkTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // +5m Quick Adjust Pill
+                Surface(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onAdjustTimeSeconds(5 * 60)
+                        }
+                        .testTag("timer_add_5min_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = DarkSurface,
+                    border = BorderStroke(1.dp, DarkBorderSubtle)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isAr) "+5 د" else "+5m",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkTextMuted
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // --- Current Task Card ---
+            MatteCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("timer_current_task_card"),
+                containerColor = DarkSurface,
+                borderColor = DarkBorderSubtle,
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(16.dp),
+                onClick = { showTaskPickerSheet = true }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when (lang) {
+                            AppLanguage.AR -> "المهمة الحالية"
+                            AppLanguage.EN -> "Current Task"
+                            AppLanguage.FR -> "Tâche en cours"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = DarkTextMuted
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = DarkSurfaceVariant,
+                        border = BorderStroke(1.dp, DarkBorderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "+1 🍅",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = SunlightGold
+                            )
+                        }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                val incompleteTasks = uiState.data.tasks.filter { !it.isCompleted }
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(280.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    items(incompleteTasks, key = { it.id }) { t ->
-                        val selected = timer.activeTaskId == t.id
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onSelectTask(t.id)
-                                    showTaskPicker = false
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeTask?.title ?: when (lang) {
+                                AppLanguage.AR -> "تركيز حر — اضغط لاختيار مهمة"
+                                AppLanguage.EN -> "Free Focus — Tap to select a task"
+                                AppLanguage.FR -> "Focus libre — Choisir une tâche"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DarkTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(3.dp))
+                        val progressSubtitle = if (activeTask != null) {
+                            val donePoms = activeTask.completedPomodoros
+                            val estPoms = activeTask.estimatedPomodoros.coerceAtLeast(1)
+                            val subDone = activeTask.subtasks.count { it.isDone }
+                            val subTotal = activeTask.subtasks.size
+                            if (subTotal > 0) {
+                                if (isAr) "$subDone/$subTotal خطوات • $donePoms/$estPoms جلسات 🍅"
+                                else "$subDone/$subTotal steps • $donePoms/$estPoms 🍅"
+                            } else {
+                                if (isAr) "$donePoms / $estPoms جلسات بومودورو مكتملة"
+                                else "$donePoms / $estPoms Pomodoro sessions"
+                            }
+                        } else {
+                            if (isAr) "اربط الجلسة بمهمة لتتبع التقدم تلقائياً"
+                            else "Link a task to automatically track progress"
+                        }
+                        Text(
+                            text = progressSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = DarkTextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (activeTask != null && !activeTask.isCompleted) {
+                            IconButton(
+                                onClick = { onCompleteActiveTask(activeTask.id) },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("timer_complete_task_button")
                             ) {
-                                TomatoIcon(filled = true, size = 16.dp, tint = CoralPrimary)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = t.title,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${t.completedPomodoros}/${t.estimatedPomodoros}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = JetBrainsMonoFontFamily
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = if (isAr) "إكمال المهمة" else "Complete Task",
+                                    tint = ForestEmerald,
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
+                        Icon(
+                            imageVector = Icons.Default.SwapHoriz,
+                            contentDescription = if (isAr) "تغيير المهمة" else "Switch Task",
+                            tint = DarkTextMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Slim matte progress bar
+                val taskProgress = if (activeTask != null) {
+                    if (activeTask.subtasks.isNotEmpty()) {
+                        activeTask.subtasks.count { it.isDone }.toFloat() / activeTask.subtasks.size.toFloat()
+                    } else {
+                        (activeTask.completedPomodoros.toFloat() / activeTask.estimatedPomodoros.coerceAtLeast(1).toFloat())
+                            .coerceIn(0f, 1f)
+                    }
+                } else {
+                    0f
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .background(TrackCharcoal)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(taskProgress.coerceIn(0.03f, 1f))
+                            .height(5.dp)
+                            .clip(CircleShape)
+                            .background(if (taskProgress > 0f) CoralPrimary else DarkTextSecondary.copy(alpha = 0.3f))
+                    )
+                }
             }
         }
     }
 
-    // White Noise Mixer Sheet
-    if (showNoiseMixer) {
+    // --- Task Picker Modal Bottom Sheet ---
+    if (showTaskPickerSheet) {
+        val activeTasks = remember(uiState.data.tasks) {
+            uiState.data.tasks.filter { !it.isCompleted }
+        }
         ModalBottomSheet(
-            onDismissRequest = { showNoiseMixer = false },
-            shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-            containerColor = MaterialTheme.colorScheme.surface
+            onDismissRequest = { showTaskPickerSheet = false },
+            containerColor = DarkSurface,
+            contentColor = DarkTextPrimary,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.MusicNote, null, tint = CoralPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = s.whiteNoise,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                Text(
+                    text = if (isAr) "اختر مهمة للتركيز" else "Select Focus Task",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = DarkTextPrimary
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // Free Focus Option
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            onSelectTask(null)
+                            showTaskPickerSheet = false
+                        },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (timer.activeTaskId == null) CoralContainerDark else DarkSurfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (timer.activeTaskId == null) CoralPrimary else DarkBorderSubtle
                     )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (isAr) "تركيز حر (بدون مهمة محددة)" else "Free Focus (No specific task)",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = DarkTextPrimary
+                        )
+                        if (timer.activeTaskId == null) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = CoralPrimary)
+                        }
+                    }
                 }
 
-                // Volume Slider
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.VolumeUp, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Slider(
-                        value = settings.whiteNoiseVolume,
-                        onValueChange = onSetWhiteNoiseVolume,
-                        colors = SliderDefaults.colors(thumbColor = CoralPrimary, activeTrackColor = CoralPrimary),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "${(settings.whiteNoiseVolume * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontFamily = JetBrainsMonoFontFamily,
-                        modifier = Modifier.width(42.dp)
-                    )
-                }
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // White Noise Grid
-                val options = WhiteNoiseType.entries
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    options.chunked(2).forEach { rowItems ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(activeTasks, key = { it.id }) { task ->
+                        val isSelected = task.id == timer.activeTaskId
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    onSelectTask(task.id)
+                                    showTaskPickerSheet = false
+                                },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) CoralContainerDark else DarkSurfaceVariant,
+                            border = BorderStroke(1.dp, if (isSelected) CoralPrimary else DarkBorderSubtle)
                         ) {
-                            rowItems.forEach { noise ->
-                                val selected = settings.whiteNoise == noise
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) CoralPrimary.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                                    border = if (selected) BorderStroke(1.5.dp, CoralPrimary) else null,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onSetWhiteNoise(noise) }
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.Center,
-                                        modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp)
-                                    ) {
-                                        Text(
-                                            text = noise.label(s),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (selected) CoralPrimary else MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1
-                                        )
-                                    }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = task.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DarkTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${task.completedPomodoros}/${task.estimatedPomodoros} 🍅",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DarkTextMuted
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(Icons.Default.Check, contentDescription = null, tint = CoralPrimary)
                                 }
                             }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(20.dp))
             }
         }
     }
-}
 
-@Composable
-private fun TimerToolbarItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (active) CoralPrimary else Color(0xFF9E9EA9),
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (active) Color(0xFFF2F2F5) else Color(0xFF7E7E8A),
-            maxLines = 1
+    // --- White Noise Ambient Sound Sheet ---
+    if (showSoundSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSoundSheet = false },
+            containerColor = DarkSurface,
+            contentColor = DarkTextPrimary,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (isAr) "أصوات التركيز الخلفية" else "Focus White Noise",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = DarkTextPrimary
+                )
+
+                WhiteNoiseType.entries.forEach { noise ->
+                    val selected = settings.whiteNoise == noise
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSetWhiteNoise(noise) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) CoralContainerDark else DarkSurfaceVariant,
+                        border = BorderStroke(1.dp, if (selected) CoralPrimary else DarkBorderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = noise.label(s),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = DarkTextPrimary
+                            )
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = CoralPrimary)
+                            }
+                        }
+                    }
+                }
+
+                if (settings.whiteNoise != WhiteNoiseType.NONE) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VolumeUp,
+                            contentDescription = null,
+                            tint = DarkTextMuted
+                        )
+                        Slider(
+                            value = settings.whiteNoiseVolume,
+                            onValueChange = onSetWhiteNoiseVolume,
+                            modifier = Modifier.weight(1f),
+                            colors = SliderDefaults.colors(
+                                thumbColor = CoralPrimary,
+                                activeTrackColor = CoralPrimary,
+                                inactiveTrackColor = TrackCharcoal
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Stop / Abandon Confirmation Dialog ---
+    if (showAbandonDialog) {
+        AlertDialog(
+            onDismissRequest = { showAbandonDialog = false },
+            containerColor = DarkSurface,
+            titleContentColor = DarkTextPrimary,
+            textContentColor = DarkTextMuted,
+            shape = RoundedCornerShape(16.dp),
+            title = {
+                Text(
+                    text = if (isAr) "إنهاء جلسة التركيز؟" else "End focus session?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAr) {
+                        "هل تريد إيقاف الجلسة الحالية وإعادة ضبط المؤقت؟"
+                    } else {
+                        "Stop the current focus session and reset the timer?"
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showAbandonDialog = false
+                        onStop()
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralPrimary)
+                ) {
+                    Text(if (isAr) "إنهاء" else "Stop", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAbandonDialog = false }) {
+                    Text(if (isAr) "متابعة التركيز" else "Keep Focusing", color = DarkTextMuted)
+                }
+            }
         )
     }
+}
+
+/**
+ * Compatibility wrapper preserving FullScreenTimerOverlay signature if invoked as overlay on Expanded screens.
+ */
+@Composable
+fun FullScreenTimerOverlay(
+    uiState: MainUiState,
+    timerTickFlow: StateFlow<TimerTickState> = remember(uiState.timer) {
+        MutableStateFlow(
+            TimerTickState(
+                remainingSeconds = uiState.timer.remainingSeconds,
+                stopwatchSeconds = uiState.timer.stopwatchSeconds,
+                totalPhaseSeconds = uiState.timer.totalPhaseSeconds
+            )
+        )
+    },
+    s: Strings,
+    onCollapse: () -> Unit,
+    onStartOrResume: () -> Unit,
+    onPause: () -> Unit,
+    onStop: () -> Unit,
+    onSkipBreak: () -> Unit,
+    onSelectPreset: (TimerPhase, Int) -> Unit = { _, _ -> },
+    onSetCountMode: (TimerCountMode) -> Unit,
+    onToggleStrictMode: () -> Unit,
+    onSelectTask: (String?) -> Unit,
+    onCompleteActiveTask: (String) -> Unit,
+    onSetWhiteNoise: (WhiteNoiseType) -> Unit,
+    onSetWhiteNoiseVolume: (Float) -> Unit,
+    onOpenStrictBlockerSetup: () -> Unit,
+    onOpenBackgroundPermissions: () -> Unit = {},
+    onOpenAvatarPicker: () -> Unit = {},
+    onOpenAnalytics: () -> Unit = {},
+    onDismissStatusBanner: () -> Unit,
+    onAdjustTimeSeconds: (Int) -> Unit = {}
+) {
+    FocusTimerScreen(
+        uiState = uiState,
+        timerTickFlow = timerTickFlow,
+        s = s,
+        onStartOrResume = onStartOrResume,
+        onPause = onPause,
+        onStop = onStop,
+        onSkipPhase = onSkipBreak,
+        onSelectPreset = onSelectPreset,
+        onSetCountMode = onSetCountMode,
+        onToggleStrictMode = onToggleStrictMode,
+        onSelectTask = onSelectTask,
+        onCompleteActiveTask = onCompleteActiveTask,
+        onSetWhiteNoise = onSetWhiteNoise,
+        onSetWhiteNoiseVolume = onSetWhiteNoiseVolume,
+        onOpenStrictBlockerSetup = onOpenStrictBlockerSetup,
+        onOpenBackgroundPermissions = onOpenBackgroundPermissions,
+        onOpenAvatarPicker = onOpenAvatarPicker,
+        onOpenAnalytics = onOpenAnalytics,
+        onDismissStatusBanner = onDismissStatusBanner,
+        onAdjustTimeSeconds = onAdjustTimeSeconds
+    )
 }

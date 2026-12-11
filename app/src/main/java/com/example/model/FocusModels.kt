@@ -225,7 +225,8 @@ data class ForestState(
     val unlockedSpecies: List<PlantSpecies> = listOf(PlantSpecies.PINE),
     val plantedHistory: List<PlantedTree> = emptyList(),
     val currentDailyStreak: Int = 0,
-    val bestDailyStreak: Int = 0
+    val bestDailyStreak: Int = 0,
+    val harvestedTomatoes: Int = 0
 )
 
 @JsonClass(generateAdapter = true)

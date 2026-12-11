@@ -118,7 +118,7 @@ fun AllFilesAccessPermissionDialog(
         confirmButton = {
             Button(
                 onClick = onGrantAccess,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = CoralPrimary,
                     contentColor = Color.White
@@ -236,7 +236,7 @@ fun FreshInstallAutoRestoreDialog(
         confirmButton = {
             Button(
                 onClick = onRestoreAll,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ForestEmerald,
                     contentColor = Color.White
@@ -255,7 +255,7 @@ fun FreshInstallAutoRestoreDialog(
         dismissButton = {
             OutlinedButton(
                 onClick = onStartFresh,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, DarkOutline),
                 modifier = Modifier
                     .height(48.dp)

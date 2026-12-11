@@ -236,7 +236,8 @@ fun CalendarDialog(
 
                 DropdownMenu(
                     expanded = monthMenuOpen,
-                    onDismissRequest = { monthMenuOpen = false }
+                    onDismissRequest = { monthMenuOpen = false },
+                    containerColor = DarkSurface
                 ) {
                     DropdownMenuItem(
                         text = { Text(if (isArabic) "الأسبوع السابق" else "Previous Week") },
@@ -476,17 +477,22 @@ fun CalendarDialog(
         val timeFormatted = "%02d:00".format(preselectedHour)
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
+            containerColor = DarkSurface,
+            shape = RoundedCornerShape(16.dp),
             title = {
                 Text(
-                    if (isArabic) "إضافة مهمة مجدولة ($timeFormatted)" else "Add Scheduled Task ($timeFormatted)"
+                    text = if (isArabic) "إضافة مهمة مجدولة ($timeFormatted)" else "Add Scheduled Task ($timeFormatted)",
+                    color = DarkTextPrimary,
+                    fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 OutlinedTextField(
                     value = newTaskTitle,
                     onValueChange = { newTaskTitle = it },
-                    placeholder = { Text(s.addTaskPlaceholder) },
+                    placeholder = { Text(s.addTaskPlaceholder, color = DarkTextSecondary) },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
             },
@@ -500,12 +506,12 @@ fun CalendarDialog(
                     },
                     enabled = newTaskTitle.isNotBlank()
                 ) {
-                    Text(s.add, color = CoralPrimary)
+                    Text(s.add, color = CoralPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) {
-                    Text(s.cancel)
+                    Text(s.cancel, color = DarkTextSecondary)
                 }
             }
         )
@@ -519,12 +525,12 @@ private fun CalendarTaskBlock(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = accentColor.copy(alpha = 0.22f),
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(8.dp),
+        color = accentColor.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
         Row(

@@ -59,6 +59,13 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.DateUtils
 import com.example.notifications.SystemPermissionsHelper
+import com.example.ui.theme.CoralPrimary
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.DarkTextPrimary
+import com.example.ui.theme.DarkTextSecondary
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -102,11 +109,11 @@ fun UnifiedDateTimePickerDialog(
     var displayedYear by remember { mutableIntStateOf(initialMonthCal.get(Calendar.YEAR)) }
     var displayedMonth by remember { mutableIntStateOf(initialMonthCal.get(Calendar.MONTH)) }
 
-    val primaryRoyalBlue = MaterialTheme.colorScheme.primary
-    val cardBg = MaterialTheme.colorScheme.surface
-    val borderCol = MaterialTheme.colorScheme.outline
-    val secondaryBtnBg = MaterialTheme.colorScheme.secondaryContainer
-    val secondaryBtnText = MaterialTheme.colorScheme.onSecondaryContainer
+    val primaryRoyalBlue = CoralPrimary
+    val cardBg = DarkSurface
+    val borderCol = DarkBorderSubtle
+    val secondaryBtnBg = DarkSurfaceVariant
+    val secondaryBtnText = DarkTextPrimary
 
     fun syncDisplayedMonthToDay(epochDay: Long) {
         val cal = Calendar.getInstance().apply {
@@ -121,10 +128,9 @@ fun UnifiedDateTimePickerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(16.dp),
             color = cardBg,
             border = BorderStroke(1.dp, borderCol),
-            tonalElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .padding(vertical = 12.dp)
@@ -349,14 +355,14 @@ fun UnifiedDateTimePickerDialog(
                     }
                 }
 
-                // 4. Bottom Pill Buttons: Royal-Blue "تم" (Save) and Dark-Gray "إلغاء" (Cancel)
+                // 4. Bottom Matte Buttons: Primary Tomato Red "تم" (Save) and Matte Charcoal "إلغاء" (Cancel)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Button(
                         onClick = onDismiss,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = secondaryBtnBg,
                             contentColor = secondaryBtnText
@@ -378,7 +384,7 @@ fun UnifiedDateTimePickerDialog(
                             val formattedTime = "%02d:%02d".format(selectedHour, selectedMinute)
                             onConfirm(selectedEpochDay, formattedTime)
                         },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = primaryRoyalBlue,
                             contentColor = Color.White
@@ -545,8 +551,8 @@ private fun QuickTimePresetChip(
 ) {
     Surface(
         shape = RoundedCornerShape(percent = 50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        color = DarkSurfaceVariant,
+        border = BorderStroke(1.dp, DarkBorderSubtle),
         modifier = modifier
             .clip(RoundedCornerShape(percent = 50))
             .clickable(onClick = onClick)
@@ -558,7 +564,7 @@ private fun QuickTimePresetChip(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = DarkTextPrimary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1
             )

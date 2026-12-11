@@ -61,9 +61,9 @@ fun AvatarPickerDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(16.dp),
             color = DarkSurface,
-            border = BorderStroke(1.dp, DarkOutline),
+            border = BorderStroke(1.dp, com.example.ui.theme.DarkBorderSubtle),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)

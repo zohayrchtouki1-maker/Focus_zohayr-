@@ -94,6 +94,7 @@ import androidx.compose.ui.res.painterResource
 import com.example.R
 import com.example.cloud.CloudSyncStatus
 import com.example.data.BackupImportMode
+import com.example.data.FocusGamification
 import com.example.data.FocusRepository
 import com.example.i18n.Strings
 import com.example.model.AppBackupState
@@ -106,6 +107,7 @@ import com.example.notifications.FocusNotificationManager
 import com.example.notifications.SystemPermissionsHelper
 import com.example.ui.theme.CoralPrimary
 import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
 import com.example.ui.theme.DarkOutline
 import com.example.ui.theme.DarkSurface
 import com.example.ui.theme.DarkSurfaceVariant
@@ -144,9 +146,12 @@ fun SettingsDialog(
     onOpenStrictBlockerSetup: () -> Unit = {},
     onOpenMascotDebugPanel: () -> Unit = {},
     isFloatingMascotEnabled: Boolean = true,
-    onToggleFloatingMascot: (Boolean) -> Unit = {}
+    onToggleFloatingMascot: (Boolean) -> Unit = {},
+    isEmbeddedTab: Boolean = false
 ) {
-    BackHandler { onDismiss() }
+    if (!isEmbeddedTab) {
+        BackHandler { onDismiss() }
+    }
 
     val context = LocalContext.current
     val settings = uiState.data.settings
@@ -298,6 +303,13 @@ fun SettingsDialog(
         }
     }
 
+    val harvestedTomatoes = remember(uiState.data.forestState, uiState.data.focusRecords) {
+        FocusGamification.effectiveHarvestedTomatoes(uiState.data.forestState, uiState.data.focusRecords)
+    }
+    val userLevel = remember(harvestedTomatoes, settings.language) {
+        FocusGamification.computeUserLevel(harvestedTomatoes, settings.language)
+    }
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = DarkBackground
@@ -306,40 +318,55 @@ fun SettingsDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .then(if (!isEmbeddedTab) Modifier.navigationBarsPadding() else Modifier)
         ) {
-            // Top bar: Right-aligned `>` + "الإعدادات"
+            // Unified Matte Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("close_settings_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = s.cancel,
-                        tint = DarkTextPrimary,
-                        modifier = Modifier.size(26.dp)
+                if (!isEmbeddedTab) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("close_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = s.cancel,
+                            tint = DarkTextPrimary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = s.settingsTitle,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkTextPrimary
+                    )
+                    Text(
+                        text = userLevel.badgeLabel,
+                        fontSize = 11.sp,
+                        color = DarkTextSecondary
                     )
                 }
-                Text(
-                    text = s.settingsTitle,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DarkTextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
+                TomatoCounterPill(count = harvestedTomatoes)
             }
 
-            // Grouped dark cards (#1C1C21, 12dp radius) separated by 12dp #121215 gaps
+            // Grouped matte-dark cards (16dp radius, 1dp subtle border)
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = if (isEmbeddedTab) MatteDockBottomClearance + 24.dp else 28.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
@@ -1652,7 +1679,7 @@ private fun GroupedSettingsCard(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = DarkSurface,
-        border = BorderStroke(1.dp, DarkOutline),
+        border = BorderStroke(1.dp, DarkBorderSubtle),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {

@@ -50,9 +50,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.DateUtils
 import com.example.i18n.Strings
@@ -60,9 +62,19 @@ import com.example.i18n.formatDuration
 import com.example.i18n.label
 import com.example.model.AppLanguage
 import com.example.model.PlantSpecies
+import com.example.ui.theme.CoralPrimary
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorderSubtle
+import com.example.ui.theme.DarkSurface
+import com.example.ui.theme.DarkSurfaceVariant
+import com.example.ui.theme.DarkTextPrimary
+import com.example.ui.theme.DarkTextSecondary
+import com.example.ui.theme.ForestContainerDark
 import com.example.ui.theme.ForestEmerald
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.SunlightContainerDark
 import com.example.ui.theme.SunlightGold
+import com.example.ui.theme.TrackCharcoal
 import com.example.viewmodel.MainUiState
 
 @Composable
@@ -89,7 +101,8 @@ fun ForestDialog(
 
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        color = DarkBackground,
+        contentColor = DarkTextPrimary
     ) {
         Column(
             modifier = Modifier
@@ -97,65 +110,98 @@ fun ForestDialog(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Header
+            // Matte Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Park, null, tint = ForestEmerald)
-                Spacer(modifier = Modifier.width(8.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(ForestContainerDark)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Park,
+                        contentDescription = null,
+                        tint = ForestEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = s.forestTitle,
-                    style = MaterialTheme.typography.headlineMedium,
+                    fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
+                    color = DarkTextPrimary,
                     modifier = Modifier.weight(1f)
                 )
 
-                // Sunlight Points Pill
+                // Sunlight Points Matte Pill
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SunlightGold.copy(alpha = 0.16f)
+                    shape = CircleShape,
+                    color = SunlightContainerDark,
+                    border = BorderStroke(1.dp, SunlightGold.copy(alpha = 0.35f))
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Default.WbSunny, null, tint = SunlightGold, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Default.WbSunny,
+                            contentDescription = null,
+                            tint = SunlightGold,
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
                             text = forest.sunlightPoints.toString(),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = SunlightGold
+                            style = TextStyle(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = SunlightGold,
+                                fontFeatureSettings = "tnum"
+                            )
                         )
                     }
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.testTag("close_forest_button")) {
-                    Icon(Icons.Default.Close, contentDescription = s.cancel)
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("close_forest_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = s.cancel,
+                        tint = DarkTextPrimary
+                    )
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            HorizontalDivider(color = DarkBorderSubtle)
 
             LazyColumn(
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Hero Forest Banner + Active Growing Plant
                 item {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = DarkSurface,
+                        border = BorderStroke(1.dp, DarkBorderSubtle),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(145.dp)
+                                    .height(148.dp)
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.img_forest_banner_1794743963672),
@@ -168,7 +214,7 @@ fun ForestDialog(
                                         .fillMaxSize()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))
+                                                listOf(Color.Transparent, DarkBackground.copy(alpha = 0.82f))
                                             )
                                         )
                                 )
@@ -176,78 +222,90 @@ fun ForestDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(14.dp)
+                                        .padding(16.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "${s.currentTree}: ${forest.activeSpecies.label(s)}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = Color.White,
+                                            fontSize = 16.sp,
+                                            color = DarkTextPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
+                                        Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = stageLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = Color(0xFFD1FAE5)
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ForestEmerald
                                         )
                                     }
                                     PlantIllustration(
                                         species = forest.activeSpecies,
                                         stage = stageIndex,
-                                        modifier = Modifier.size(68.dp)
+                                        modifier = Modifier.size(66.dp)
                                     )
                                 }
                             }
 
                             Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(s.growthProgress, style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        text = s.growthProgress,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DarkTextPrimary
+                                    )
                                     Text(
                                         text = "${forest.currentGrowthMinutes} / 120 ${s.minutesShort}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = ForestEmerald,
-                                        fontWeight = FontWeight.Bold
+                                        style = TextStyle(
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ForestEmerald,
+                                            fontFeatureSettings = "tnum"
+                                        )
                                     )
                                 }
                                 LinearProgressIndicator(
                                     progress = { growthProgress },
                                     color = ForestEmerald,
-                                    trackColor = ForestEmerald.copy(alpha = 0.16f),
+                                    trackColor = TrackCharcoal,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(8.dp)
-                                        .clip(RoundedCornerShape(4.dp))
+                                        .clip(CircleShape)
                                 )
                                 Text(
-                                    text = s.sunlightPoints + ": +10 / " + s.minutesShort,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = "${s.sunlightPoints}: +10 / ${s.minutesShort}",
+                                    fontSize = 11.sp,
+                                    color = DarkTextSecondary
                                 )
                             }
                         }
                     }
                 }
 
-                // Species Gallery
+                // 2-Column Species Gallery
                 item {
                     Text(
                         text = s.speciesGallery,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkTextPrimary
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         PlantSpecies.entries.chunked(2).forEach { rowSpecies ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 rowSpecies.forEach { species ->
                                     val isUnlocked = forest.unlockedSpecies.contains(species)
@@ -257,35 +315,36 @@ fun ForestDialog(
 
                                     Surface(
                                         shape = RoundedCornerShape(16.dp),
-                                        color = MaterialTheme.colorScheme.surface,
+                                        color = if (isActive) ForestContainerDark else DarkSurface,
                                         border = BorderStroke(
-                                            if (isActive) 2.dp else 1.dp,
-                                            if (isActive) ForestEmerald else MaterialTheme.colorScheme.outline
+                                            width = if (isActive) 1.5.dp else 1.dp,
+                                            color = if (isActive) ForestEmerald else DarkBorderSubtle
                                         ),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(64.dp)
                                                     .clip(CircleShape)
-                                                    .background(speciesColor.copy(alpha = 0.12f)),
+                                                    .background(speciesColor.copy(alpha = 0.14f)),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 PlantIllustration(
                                                     species = species,
                                                     stage = 4,
-                                                    modifier = Modifier.size(48.dp)
+                                                    modifier = Modifier.size(46.dp)
                                                 )
                                             }
                                             Text(
                                                 text = species.label(s),
-                                                style = MaterialTheme.typography.titleSmall,
+                                                fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
+                                                color = DarkTextPrimary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -294,36 +353,44 @@ fun ForestDialog(
                                                 enabled = isUnlocked || canAfford,
                                                 colors = ButtonDefaults.buttonColors(
                                                     containerColor = when {
-                                                        isActive -> MaterialTheme.colorScheme.primary
-                                                        isUnlocked -> MaterialTheme.colorScheme.secondaryContainer
+                                                        isActive -> ForestEmerald
+                                                        isUnlocked -> DarkSurfaceVariant
                                                         else -> SunlightGold
                                                     },
                                                     contentColor = when {
                                                         isActive -> Color.White
-                                                        isUnlocked -> MaterialTheme.colorScheme.onSecondaryContainer
-                                                        else -> Color.White
-                                                    }
+                                                        isUnlocked -> DarkTextPrimary
+                                                        else -> Color(0xFF141007)
+                                                    },
+                                                    disabledContainerColor = TrackCharcoal,
+                                                    disabledContentColor = DarkTextSecondary
                                                 ),
-                                                shape = CircleShape,
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                                modifier = Modifier.fillMaxWidth()
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(40.dp)
                                             ) {
                                                 when {
                                                     isActive -> {
                                                         Icon(Icons.Default.Check, null, modifier = Modifier.size(15.dp))
                                                         Spacer(modifier = Modifier.width(4.dp))
-                                                        Text(s.active, style = MaterialTheme.typography.labelMedium)
+                                                        Text(s.active, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                                     }
                                                     isUnlocked -> {
-                                                        Text(s.select, style = MaterialTheme.typography.labelMedium)
+                                                        Text(s.select, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                                     }
                                                     else -> {
                                                         Icon(Icons.Default.Lock, null, modifier = Modifier.size(14.dp))
                                                         Spacer(modifier = Modifier.width(4.dp))
                                                         Text(
-                                                            "${species.costPoints} ☀",
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontFamily = JetBrainsMonoFontFamily
+                                                            text = "${species.costPoints} ☀",
+                                                            style = TextStyle(
+                                                                fontFamily = JetBrainsMonoFontFamily,
+                                                                fontSize = 12.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontFeatureSettings = "tnum"
+                                                            )
                                                         )
                                                     }
                                                 }
@@ -340,47 +407,68 @@ fun ForestDialog(
                 item {
                     Text(
                         text = "${s.plantedForest} (${forest.plantedHistory.size})",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = DarkTextPrimary
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        forest.plantedHistory.forEach { planted ->
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (forest.plantedHistory.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = DarkSurface,
+                            border = BorderStroke(1.dp, DarkBorderSubtle),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = if (isArabic) "أكمل جلسات تركيز لزراعة أول شجرة في غابتك." else "Complete focus sessions to plant your first tree.",
+                                fontSize = 13.sp,
+                                color = DarkTextSecondary,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            forest.plantedHistory.forEach { planted ->
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = DarkSurface,
+                                    border = BorderStroke(1.dp, DarkBorderSubtle),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    PlantIllustration(
-                                        species = planted.species,
-                                        stage = 4,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = planted.species.label(s),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        PlantIllustration(
+                                            species = planted.species,
+                                            stage = 4,
+                                            modifier = Modifier.size(38.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = planted.species.label(s),
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = DarkTextPrimary
+                                            )
+                                            Text(
+                                                text = DateUtils.formatDateTime(planted.plantedAtEpochMillis, isArabic),
+                                                fontSize = 11.sp,
+                                                color = DarkTextSecondary
+                                            )
+                                        }
                                         Text(
-                                            text = DateUtils.formatDateTime(planted.plantedAtEpochMillis, isArabic),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = formatDuration(planted.durationMinutes, s),
+                                            style = TextStyle(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = ForestEmerald,
+                                                fontFeatureSettings = "tnum"
+                                            )
                                         )
                                     }
-                                    Text(
-                                        text = formatDuration(planted.durationMinutes, s),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        color = ForestEmerald,
-                                        fontWeight = FontWeight.Bold
-                                    )
                                 }
                             }
                         }
